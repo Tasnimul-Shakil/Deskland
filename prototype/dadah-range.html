@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Dadah Range</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, hash2, clamp, lerp } = DesklandKit;
+
+  const bgImg = new Image();
+  const sphereImg = new Image();
+  const duoImg = new Image();
+
+  function onAssetLoad() {
+    window.cacheOK = false;
+    if (window.paused && typeof window.draw === 'function') window.draw(performance.now());
+  }
+  bgImg.onload = onAssetLoad;
+  sphereImg.onload = onAssetLoad;
+  duoImg.onload = onAssetLoad;
+  bgImg.src = 'assets/dadah-bg.jpg';
+  sphereImg.src = 'assets/moss-sphere.png';
+  duoImg.src = 'assets/flying-duo.png';
+
+  let bgSpheres = [];
+  let pollen = [];
+  let initSeed = -1;
+  let coverInfo = { dx: 0, dy: 0, dw: 1280, dh: 720, scale: 1 };
+
+  function ensureSceneItems(seed) {
+    if (initSeed === seed && bgSpheres.length) return;
+    initSeed = seed;
+    const rng = mulberry32(seed ^ 0x8a3);
+    bgSpheres = [
+      { u: 0.25, v: 0.20, s: 0.048, alpha: 0.72, ph: rng() * 6.28, flip: 1 },
+      { u: 0.37, v: 0.14, s: 0.036, alpha: 0.62, ph: rng() * 6.28, flip: -1 },
+      { u: 0.56, v: 0.23, s: 0.056, alpha: 0.76, ph: rng() * 6.28, flip: 1 },
+      { u: 0.87, v: 0.22, s: 0.046, alpha: 0.70, ph: rng() * 6.28, flip: -1 },
+      { u: 0.94, v: 0.43, s: 0.038, alpha: 0.60, ph: rng() * 6.28, flip: 1 },
+      { u: 0.46, v: 0.54, s: 0.034, alpha: 0.56, ph: rng() * 6.28, flip: -1 }
+    ];
+    pollen = [];
+    for (let i = 0; i < 40; i++) {
+      pollen.push({
+        x: rng(),
+        y: rng(),
+        r: lerp(1.2, 2.5, rng()),
+        vx: lerp(0.015, 0.038, rng()),
+        vy: lerp(-0.008, 0.008, rng()),
+        ph: rng() * 6.28,
+        a: lerp(0.32, 0.78, rng())
+      });
+    }
+  }
+
+  function drawCover(ctx, img, w, h) {
+    if (!img.complete || !img.naturalWidth) return false;
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih);
+    const dw = iw * scale, dh = ih * scale;
+    const dx = (w - dw) * 0.5, dy = (h - dh) * 0.5;
+    coverInfo = { dx, dy, dw, dh, scale };
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return true;
+  }
+
+  function drawMossSphere(ctx, cx, cy, size, flip, rot, alpha) {
+    if (!sphereImg.complete || !sphereImg.naturalWidth) return;
+    const aspect = sphereImg.naturalHeight / sphereImg.naturalWidth;
+    const dw = size * 2;
+    const dh = dw * aspect;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(flip, 1);
+    ctx.globalAlpha = alpha;
+    // Align vertically on the spherical moss body so hanging vines trail beneath cleanly.
+    ctx.drawImage(sphereImg, -dw * 0.5, -dh * 0.40, dw, dh);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  // Group nearby icons into connected clusters — then subdivide very tall/wide groups (like the left column)
+  // into balanced giant floating moss spheres, just like the Dadah Range & Meadow cloud clusters!
+  function buildSphereGroups(icons, mergeDist) {
+    const n = icons.length;
+    const seen = new Array(n).fill(false);
+    const raw = [];
+    for (let i = 0; i < n; i++) {
+      if (seen[i]) continue;
+      const group = [];
+      const stack = [i];
+      seen[i] = true;
+      while (stack.length) {
+        const cur = stack.pop();
+        group.push(icons[cur]);
+        const acx = icons[cur].x + icons[cur].w * 0.5;
+        const acy = icons[cur].y + icons[cur].h * 0.5;
+        for (let j = 0; j < n; j++) {
+          if (seen[j]) continue;
+          const bcx = icons[j].x + icons[j].w * 0.5;
+          const bcy = icons[j].y + icons[j].h * 0.5;
+          if (Math.hypot(acx - bcx, acy - bcy) <= mergeDist) {
+            seen[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+      raw.push(group);
+    }
+
+    const result = [];
+    for (const g of raw) {
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      for (const ic of g) {
+        if (ic.x < minX) minX = ic.x;
+        if (ic.x + ic.w > maxX) maxX = ic.x + ic.w;
+        if (ic.y < minY) minY = ic.y;
+        if (ic.y + ic.h > maxY) maxY = ic.y + ic.h;
+      }
+      const spanH = maxY - minY;
+      // Tall stacked columns (e.g., left desktop edge) split cleanly into 2-4 lush giant spheres!
+      if (g.length >= 6 && spanH > 290) {
+        const sorted = g.slice().sort((a, b) => (a.y + a.h * 0.5) - (b.y + b.h * 0.5));
+        const buckets = Math.max(2, Math.min(5, Math.round(spanH / 235)));
+        const chunk = Math.ceil(sorted.length / buckets);
+        for (let b = 0; b < sorted.length; b += chunk) {
+          result.push(sorted.slice(b, b + chunk));
+        }
+      } else {
+        result.push(g);
+      }
+    }
+    return result;
+  }
+
+  // Compute the bounding circle covering all icons inside one merged floating moss sphere group.
+  function sphereMetrics(group, sigma) {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (const ic of group) {
+      if (ic.x < minX) minX = ic.x;
+      if (ic.x + ic.w > maxX) maxX = ic.x + ic.w;
+      if (ic.y < minY) minY = ic.y;
+      if (ic.y + ic.h > maxY) maxY = ic.y + ic.h;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const hw = (maxX - minX) * 0.5;
+    const hh = (maxY - minY) * 0.5;
+    // Size big enough that all 4-5 icons sit comfortably INSIDE the single giant floating mossy sphere!
+    const coverR = Math.hypot(hw, hh) * 0.96;
+    const baseR = group.length === 1 ? clamp(sigma * 0.62, 40, 80) : Math.max(coverR + 22, sigma * 1.05);
+    return { cx, cy, r: clamp(baseR, 40, 220), count: group.length };
+  }
+
+  // Gently animate the red-cloaked traveler's flowing crimson dress/cloak in the wind!
+  function drawFlowingRedCloak(ctx, t, spd) {
+    if (!coverInfo.dw) return;
+    // Traveler position inside dadah-bg.jpg (normalized coords).
+    const tx = coverInfo.dx + coverInfo.dw * 0.493;
+    const ty = coverInfo.dy + coverInfo.dh * 0.858;
+    const sc = coverInfo.dw / 1344;
+    const wv = t * 4.2 * Math.max(0.25, spd);
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.scale(sc, sc);
+
+    // Subtle waving crimson trailing hem & fluttering ribbon extensions blending seamlessly with the painted cloak.
+    const drawClothWave = (yOff, len, thickness, amp, phase, color, alpha) => {
+      const tipX = -len + Math.sin(wv + phase) * 5;
+      const tipY = yOff + Math.sin(wv * 1.2 + phase) * amp;
+      ctx.fillStyle = color;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.moveTo(-4, yOff - thickness * 0.4);
+      ctx.quadraticCurveTo(-len * 0.48, yOff - thickness * 0.65 + Math.cos(wv + phase) * amp * 0.65, tipX, tipY);
+      ctx.quadraticCurveTo(-len * 0.48, yOff + thickness * 0.85 + Math.sin(wv + phase) * amp * 0.85, -2, yOff + thickness * 0.6);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    // Soft shaded underside fold fluttering gently in the lake breeze.
+    drawClothWave(12, 56, 17, 7.5, 0.0, '#9e2e2d', 0.62);
+    // Warm sunlit crimson upper billowing cape layer.
+    drawClothWave(3, 50, 14, 6.5, 0.9, '#cc4842', 0.58);
+    // Delicate bright flowing edge highlight curling at the tail tip.
+    drawClothWave(-4, 38, 7, 4.5, 1.8, '#e36858', 0.42);
+
+    // Subtle waving red dress skirt hem right above boots.
+    const hemWave = Math.sin(wv * 1.15 + 0.5) * 3.0;
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = '#ad3432';
+    ctx.beginPath();
+    ctx.moveTo(-10, 40);
+    ctx.quadraticCurveTo(-16 + hemWave, 48, -20 + hemWave * 1.2, 54);
+    ctx.quadraticCurveTo(-5, 51 + hemWave * 0.4, 8, 49);
+    ctx.lineTo(9, 39);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  // Draw the adorable LEGLESS fluffy cream-white caterpillar pet (Brushbug)
+  // slithering fast left-to-right across the grassy foreground and occasionally jumping joyfully!
+  function drawBrushbug(ctx, w, h, t, spd) {
+    const runSpd = Math.max(0.25, spd);
+    // Faster lively run across the meadow!
+    const cycle = (t * 0.135 * runSpd) % 1;
+    const x = lerp(-80, w + 80, cycle);
+    const baseY = h * 0.946;
+
+    // Frequent joyful hop/jump arcs across the wildflower grass!
+    const jumpPhase = (cycle * 3.2) % 1;
+    const isJumping = jumpPhase > 0.62 && jumpPhase < 0.86;
+    const jp = isJumping ? (jumpPhase - 0.62) / 0.24 : 0;
+    const jumpH = isJumping ? Math.sin(jp * Math.PI) * Math.min(72, h * 0.095) : 0;
+
+    // Fast silky inchworm caterpillar undulation (ZERO legs!).
+    const slither = t * 14.0 * runSpd;
+    const arch = isJumping ? 0.95 : (0.5 + 0.5 * Math.sin(slither));
+    const stretch = isJumping ? 1.06 : lerp(0.84, 1.14, 1 - arch);
+
+    // Ground shadow shrinking softly during jumps.
+    const shadScale = clamp(1 - jumpH / 120, 0.38, 1);
+    ctx.fillStyle = `rgba(28,58,22,${(0.28 * shadScale).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, baseY + 3, 30 * stretch * shadScale, 5.5 * shadScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(x, baseY - jumpH);
+    const sc = clamp(Math.min(w, h) / 760, 0.72, 1.12);
+    ctx.scale(sc, sc);
+    if (isJumping) ctx.rotate((jp - 0.5) * -0.42);
+
+    // Smooth continuous fluffy cream-white caterpillar body (matching the exact reference image: NO legs!).
+    const tailX = -32 * stretch;
+    const tailY = -10 - (isJumping ? 16 : Math.sin(slither - 1.2) * 8);
+    const midX = -6;
+    const midY = -12 - arch * 18;
+    const headX = 20 * stretch;
+    const headY = -20 - (isJumping ? 6 : Math.sin(slither + 0.7) * 2.5);
+
+    const drawBodyStroke = (width, color, yShift) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tailX, tailY + yShift);
+      ctx.bezierCurveTo(tailX + 8, tailY + 6 + yShift, midX - 10, midY + yShift, midX, midY + yShift);
+      ctx.bezierCurveTo(midX + 12, midY + yShift, headX - 6, -4 + yShift, headX, headY + yShift);
+      ctx.stroke();
+    };
+
+    // 1) Thin crisp anime ink outline.
+    drawBodyStroke(23.5, '#3b352c', 0);
+    // 2) Soft warm cream-tan underside shading (matches Brushbug's fluffy cream tone!).
+    drawBodyStroke(20.5, '#e8dcc0', 0);
+    // 3) Main fluffy cream-white body coat shifted slightly upward for volume.
+    drawBodyStroke(18.0, '#fbf6e8', -1.8);
+
+    // Upright rounded head puff (clean anime ink outline + cream-white fur).
+    ctx.fillStyle = '#3b352c';
+    ctx.beginPath();
+    ctx.arc(headX, headY - 2, 12.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e8dcc0';
+    ctx.beginPath();
+    ctx.arc(headX, headY - 2, 10.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fbf6e8';
+    ctx.beginPath();
+    ctx.arc(headX - 0.5, headY - 3.2, 9.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute soft fur tuft tick marks on head top.
+    ctx.strokeStyle = '#3b352c';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(headX - 4, headY - 12.5);
+    ctx.lineTo(headX - 2, headY - 15.0);
+    ctx.moveTo(headX + 2, headY - 12.8);
+    ctx.lineTo(headX + 4.5, headY - 14.8);
+    ctx.stroke();
+
+    // Signature wide round Brushbug eyes (clean white sclera + large dark charcoal pupils).
+    for (const ex of [headX + 1.2, headX + 7.6]) {
+      ctx.fillStyle = '#2d2823';
+      ctx.beginPath();
+      ctx.arc(ex, headY - 3.8, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex, headY - 3.8, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#2d2823';
+      ctx.beginPath();
+      ctx.arc(ex + 0.6, headY - 3.8, 1.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawStatic(ctx, w, h) {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#2a7de0');
+    g.addColorStop(0.65, '#8ac6f8');
+    g.addColorStop(1, '#7ab855');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    drawCover(ctx, bgImg, w, h);
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    ensureSceneItems(seed);
+    const spd = Math.max(0, P.speed);
+
+    // 1) Animated flowing red cloak on the traveler at the bottom center!
+    drawFlowingRedCloak(ctx, t, spd);
+
+    // 2) Distant background floating mossy spheres for rich Dadah Range depth.
+    const bgCount = Math.round(clamp(P.bgSpheres, 0, bgSpheres.length));
+    for (let i = 0; i < bgCount; i++) {
+      const sp = bgSpheres[i];
+      const bob = Math.sin(t * 0.55 * Math.max(0.2, spd) + sp.ph) * 6;
+      const sway = Math.cos(t * 0.35 * Math.max(0.2, spd) + sp.ph) * 0.024;
+      drawMossSphere(ctx, w * sp.u, h * sp.v + bob, Math.min(w, h) * sp.s, sp.flip, sway, sp.alpha);
+    }
+
+    // 3) Accurate flying duo hovering peacefully in the right / center-right open sky!
+    if (P.showDuo !== 0 && duoImg.complete && duoImg.naturalWidth > 0) {
+      const bobY = Math.sin(t * 0.95 * Math.max(0.2, spd)) * 9;
+      const driftX = Math.cos(t * 0.42 * Math.max(0.2, spd)) * 13;
+      const bank = Math.sin(t * 0.72 * Math.max(0.2, spd)) * 0.024;
+      const duoW = clamp(Math.min(w, h) * 0.25, 165, 320);
+      const duoH = duoW * (duoImg.naturalHeight / duoImg.naturalWidth);
+      ctx.save();
+      ctx.translate(w * 0.72 + driftX, h * 0.34 + bobY);
+      ctx.rotate(bank);
+      ctx.drawImage(duoImg, -duoW * 0.5, -duoH * 0.5, duoW, duoH);
+      ctx.restore();
+    }
+
+    // 4) Icon-adaptive MERGED floating mossy spheres!
+    //    4-5 icons sitting together share ONE big majestic floating moss sphere — NOT separate tiny balls!
+    if (icons.length) {
+      const mergeDist = Math.max(150, P.sigma * 2.15);
+      const groups = buildSphereGroups(icons, mergeDist);
+
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const m = sphereMetrics(g, P.sigma);
+        const bob = Math.sin(t * 0.75 * Math.max(0.2, spd) + i * 1.25) * 4.0;
+        const sway = Math.sin(t * 0.50 * Math.max(0.2, spd) + i * 1.65) * 0.022;
+        const flip = hash2(i, 7, seed) < 0.5 ? -1 : 1;
+
+        drawMossSphere(ctx, m.cx, m.cy + bob, m.r, flip, sway, 0.96);
+
+        // Soft shaded backing right behind each white desktop icon label inside the big mossy sphere!
+        for (const ic of g) {
+          const lx = ic.x + ic.w * 0.5;
+          const ly = ic.y + ic.h * 0.80;
+          const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 36);
+          lg.addColorStop(0, 'rgba(20,42,20,0.42)');
+          lg.addColorStop(1, 'rgba(20,42,20,0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.arc(lx, ly, 36, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // 5) Gentle sunlit floating dandelion seeds / pollen motes.
+    ctx.fillStyle = '#fffbe0';
+    for (let i = 0; i < pollen.length; i++) {
+      const p = pollen[i];
+      const px = (((p.x + t * p.vx * Math.max(0.2, spd)) % 1.08) - 0.04) * w;
+      const py = (((p.y + t * p.vy + Math.sin(t * 0.9 + p.ph) * 0.02) % 1.08) - 0.04) * h;
+      ctx.globalAlpha = p.a * (0.55 + 0.45 * Math.sin(t * 1.8 + p.ph));
+      ctx.beginPath();
+      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 6) Cute legless fluffy Brushbug slithering fast left-to-right across the grass & jumping!
+    if (P.showPet !== 0) {
+      drawBrushbug(ctx, w, h, t, spd);
+    }
+  }
+
+  DesklandKit.start({
+    bg: '#4d98e8',
+    morphMs: 260,
+    defaults: { sigma: 86, bgSpheres: 6, speed: 1, showDuo: 1, showPet: 1 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

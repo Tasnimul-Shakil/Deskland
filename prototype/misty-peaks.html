@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Misty Peaks</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, clamp, lerp } = DesklandKit;
+  const MOODS = [
+    {
+      sky: ['#263a52', '#526f86', '#b8b2a8', '#e8ccb0'],
+      sun: 'rgba(255,235,204,',
+      ridges: ['#9db0bc', '#738c9e', '#4c677b', '#30495d', '#1c3042', '#101d2b'],
+      mist: 'rgba(242,240,236,',
+      bird: 'rgba(30,42,56,0.65)'
+    },
+    {
+      sky: ['#0f2033', '#234260', '#4f7694', '#8eb0c7'],
+      sun: 'rgba(220,242,255,',
+      ridges: ['#8aaec7', '#5f86a3', '#3b6180', '#23435e', '#132a40', '#0a1929'],
+      mist: 'rgba(218,236,248,',
+      bird: 'rgba(18,32,48,0.65)'
+    },
+    {
+      sky: ['#1f2238', '#464160', '#8f6f7f', '#d9a48f'],
+      sun: 'rgba(255,212,188,',
+      ridges: ['#a68f9e', '#76657c', '#50455f', '#342f47', '#201e31', '#121220'],
+      mist: 'rgba(244,228,224,',
+      bird: 'rgba(28,24,42,0.65)'
+    }
+  ];
+
+  function drawMountainLayer(ctx, w, h, seed, baseY, amp, freq, color, mistColor, hazeAlpha) {
+    const rng = mulberry32(seed);
+    const steps = 80;
+    const p1 = rng() * 6.28, p2 = rng() * 6.28, p3 = rng() * 6.28, p4 = rng() * 6.28;
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const x = u * w;
+      const ridge =
+        Math.abs(Math.sin(u * Math.PI * freq + p1)) * 0.48 +
+        Math.sin(u * Math.PI * (freq * 1.9) + p2) * 0.25 +
+        Math.abs(Math.cos(u * Math.PI * (freq * 3.7) + p3)) * 0.16 +
+        Math.sin(u * Math.PI * (freq * 6.8) + p4) * 0.06;
+      const y = h * baseY - ridge * h * amp;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    // Soft valley fog band clinging to the foot of each ridge.
+    const mg = ctx.createLinearGradient(0, h * (baseY - amp * 0.25), 0, h * (baseY + 0.14));
+    mg.addColorStop(0, mistColor + '0)');
+    mg.addColorStop(0.55, mistColor + hazeAlpha.toFixed(3) + ')');
+    mg.addColorStop(1, mistColor + '0)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(0, h * (baseY - amp * 0.25), w, h * 0.3);
+  }
+
+  function drawStatic(ctx, w, h, s, icons, P, seed) {
+    const m = MOODS[clamp(Math.round(P.mood), 0, MOODS.length - 1)];
+    const g = ctx.createLinearGradient(0, 0, 0, h * 0.85);
+    g.addColorStop(0, m.sky[0]);
+    g.addColorStop(0.36, m.sky[1]);
+    g.addColorStop(0.68, m.sky[2]);
+    g.addColorStop(1, m.sky[3]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft glowing low sun / moon orb.
+    const rng = mulberry32(seed ^ 0x3a9);
+    const sx = w * lerp(0.56, 0.78, rng());
+    const sy = h * lerp(0.24, 0.36, rng());
+    const sr = Math.min(w, h) * 0.06;
+    const sg = ctx.createRadialGradient(sx, sy, sr * 0.4, sx, sy, sr * 5.2);
+    sg.addColorStop(0, m.sun + '0.68)');
+    sg.addColorStop(0.25, m.sun + '0.26)');
+    sg.addColorStop(0.6, m.sun + '0.07)');
+    sg.addColorStop(1, m.sun + '0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr * 5.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = m.sun + '0.86)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6 atmospheric depth mountain ranges.
+    const layers = [
+      { baseY: 0.48, amp: 0.16, freq: 2.2, haze: 0.28 },
+      { baseY: 0.56, amp: 0.15, freq: 2.7, haze: 0.26 },
+      { baseY: 0.66, amp: 0.14, freq: 3.1, haze: 0.24 },
+      { baseY: 0.75, amp: 0.12, freq: 3.5, haze: 0.22 },
+      { baseY: 0.85, amp: 0.10, freq: 4.1, haze: 0.16 },
+      { baseY: 0.94, amp: 0.08, freq: 4.9, haze: 0.08 }
+    ];
+    for (let i = 0; i < layers.length; i++) {
+      const l = layers[i];
+      drawMountainLayer(ctx, w, h, seed + i * 79, l.baseY, l.amp, l.freq, m.ridges[i], m.mist, l.haze * clamp(P.mist, 0, 1));
+    }
+
+    // Icon-adaptive luminous mist pillows keeping desktop icons crisp & serene.
+    if (icons.length) {
+      const mistAmt = clamp(P.mist, 0, 1);
+      for (let i = 0; i < icons.length; i++) {
+        const ic = icons[i];
+        const cx = ic.x + ic.w * 0.5;
+        const cy = ic.y + ic.h * 0.5;
+        const rx = ic.w * 0.8 + P.sigma * 0.95;
+        const ry = ic.h * 0.65 + P.sigma * 0.56;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, ry / rx);
+        const mg = ctx.createRadialGradient(0, 0, rx * 0.06, 0, 0, rx);
+        mg.addColorStop(0, m.mist + (0.14 * (0.45 + 0.55 * mistAmt)).toFixed(3) + ')');
+        mg.addColorStop(0.55, m.mist + (0.06 * (0.45 + 0.55 * mistAmt)).toFixed(3) + ')');
+        mg.addColorStop(1, m.mist + '0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawMistRibbon(ctx, w, h, m, t, yFrac, speed, widthFrac, alpha, phase) {
+    if (alpha <= 0.005) return;
+    const span = w * (1 + widthFrac);
+    const x = (((t * speed + phase) % 1) * span) - w * widthFrac * 0.5;
+    const y = h * yFrac;
+    const rx = w * widthFrac * 0.5;
+    const ry = h * 0.095;
+    const g = ctx.createRadialGradient(x, y, rx * 0.05, x, y, rx);
+    g.addColorStop(0, m.mist + alpha.toFixed(3) + ')');
+    g.addColorStop(0.55, m.mist + (alpha * 0.45).toFixed(3) + ')');
+    g.addColorStop(1, m.mist + '0)');
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    const m = MOODS[clamp(Math.round(P.mood), 0, MOODS.length - 1)];
+    const mistAmt = clamp(P.mist, 0, 1);
+    const spd = Math.max(0, P.speed);
+
+    // Slow drifting translucent valley mist ribbons.
+    drawMistRibbon(ctx, w, h, m, t, 0.52, 0.012 * spd, 0.58, 0.16 * mistAmt, 0.12);
+    drawMistRibbon(ctx, w, h, m, t, 0.62, -0.009 * spd, 0.64, 0.14 * mistAmt, 0.68);
+    drawMistRibbon(ctx, w, h, m, t, 0.72, 0.015 * spd, 0.54, 0.15 * mistAmt, 0.35);
+    drawMistRibbon(ctx, w, h, m, t, 0.83, -0.011 * spd, 0.68, 0.12 * mistAmt, 0.81);
+
+    // Subtle gliding birds in the open sky.
+    const birds = Math.round(clamp(P.birds, 0, 8));
+    if (birds > 0) {
+      const rng = mulberry32(seed ^ 0x62c);
+      ctx.strokeStyle = m.bird;
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < birds; i++) {
+        const bx = (((rng() + t * lerp(0.016, 0.032, rng()) * Math.max(0.15, spd)) % 1.15) - 0.075) * w;
+        const by = h * lerp(0.14, 0.42, rng()) + Math.sin(t * 0.9 + i * 2.1) * 10;
+        const wing = 5 + Math.sin(t * 3.8 + i * 1.7) * 3.2;
+        const size = lerp(6, 11, rng());
+        ctx.beginPath();
+        ctx.moveTo(bx - size, by + wing * 0.35);
+        ctx.quadraticCurveTo(bx - size * 0.45, by - wing * 0.5, bx, by);
+        ctx.quadraticCurveTo(bx + size * 0.45, by - wing * 0.5, bx + size, by + wing * 0.35);
+        ctx.stroke();
+      }
+    }
+  }
+
+  DesklandKit.start({
+    bg: '#263a52',
+    defaults: { sigma: 92, mist: 0.75, speed: 1, birds: 3, mood: 0 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Rain Ripples</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, hash2, clamp, lerp } = DesklandKit;
+
+  const MOODS = [
+    {
+      // Classic rainy Bangladeshi mossy-jade pond
+      water: ['#0b2629', '#123d40', '#081d21'],
+      sheen: 'rgba(176,232,226,',
+      pebble: ['#133538', '#184044', '#0e292c'],
+      ring: 'rgba(188,242,238,',
+      streak: 'rgba(210,242,240,',
+      matDark: '#163822',
+      leafA: ['#1f502a', '#2e6e36', '#4c8e45'],
+      leafB: ['#1a4626', '#286032', '#3f7c3c'],
+      leafC: ['#22562d', '#34783a', '#5a9b4a'],
+      vein: 'rgba(168,224,140,0.24)',
+      wet: 'rgba(220,252,225,0.26)',
+      petalLight: '#dfc4ff',
+      petalMid: '#a774e8',
+      petalDark: '#7044b0',
+      petalSpot: '#ffda59'
+    },
+    {
+      // Midnight blue rainy pond
+      water: ['#081526', '#0f2842', '#06101e'],
+      sheen: 'rgba(156,204,255,',
+      pebble: ['#10233d', '#152e4f', '#0b192d'],
+      ring: 'rgba(170,214,255,',
+      streak: 'rgba(200,226,255,',
+      matDark: '#102b2a',
+      leafA: ['#163f38', '#225849', '#38765b'],
+      leafB: ['#133630', '#1d4c40', '#31664f'],
+      leafC: ['#19463e', '#266151', '#408365'],
+      vein: 'rgba(146,214,192,0.22)',
+      wet: 'rgba(212,240,255,0.24)',
+      petalLight: '#d8c6ff',
+      petalMid: '#9672e0',
+      petalDark: '#5d42a6',
+      petalSpot: '#f7d16c'
+    },
+    {
+      // Warm dusk monsoon pond
+      water: ['#1b1c22', '#2d2b34', '#14151c'],
+      sheen: 'rgba(248,216,198,',
+      pebble: ['#26242d', '#34303a', '#1b1a22'],
+      ring: 'rgba(255,222,198,',
+      streak: 'rgba(255,232,216,',
+      matDark: '#203121',
+      leafA: ['#2d4729', '#416334', '#638142'],
+      leafB: ['#263e24', '#37542d', '#54703a'],
+      leafC: ['#314d2d', '#486d39', '#6e8d49'],
+      vein: 'rgba(214,224,160,0.22)',
+      wet: 'rgba(255,238,220,0.22)',
+      petalLight: '#eed0f8',
+      petalMid: '#bf80d8',
+      petalDark: '#824da1',
+      petalSpot: '#ffd06b'
+    }
+  ];
+
+  // Cached metaball field for open-water raindrop checks & dynamic mat rendering.
+  let fieldGrid = null;
+  let fieldW = 0, fieldH = 0, fieldCell = 6;
+  let drops = [];
+  let spawnAcc = 0;
+  let leafGlints = [];
+  let rainStreaks = [];
+  let streakSeed = -1;
+  let lastIconHash = '';
+
+  function sampleFieldAt(px, py) {
+    if (!fieldGrid || fieldW <= 0 || fieldH <= 0) return 0;
+    const gx = Math.floor(px / fieldCell);
+    const gy = Math.floor(py / fieldCell);
+    if (gx < 0 || gy < 0 || gx >= fieldW || gy >= fieldH) return 0;
+    return fieldGrid[gy * fieldW + gx];
+  }
+
+  function buildField(w, h, icons, sigma, seed) {
+    fieldCell = Math.max(5, Math.round(Math.min(w, h) / 140));
+    fieldW = Math.ceil(w / fieldCell) + 1;
+    fieldH = Math.ceil(h / fieldCell) + 1;
+    fieldGrid = new Float32Array(fieldW * fieldH);
+    if (!icons.length) return;
+
+    const inv = 1 / Math.max(24, sigma * 0.68);
+    const iconMeta = icons.map(ic => ({
+      cx: ic.x + ic.w * 0.5,
+      cy: ic.y + ic.h * 0.5,
+      hw: Math.max(16, ic.w * 0.34),
+      hh: Math.max(16, ic.h * 0.34)
+    }));
+    const pad = Math.max(140, sigma * 2.5);
+    let minX = w, minY = h, maxX = 0, maxY = 0;
+    for (const ic of iconMeta) {
+      if (ic.cx - ic.hw - pad < minX) minX = ic.cx - ic.hw - pad;
+      if (ic.cy - ic.hh - pad < minY) minY = ic.cy - ic.hh - pad;
+      if (ic.cx + ic.hw + pad > maxX) maxX = ic.cx + ic.hw + pad;
+      if (ic.cy + ic.hh + pad > maxY) maxY = ic.cy + ic.hh + pad;
+    }
+    const gx0 = Math.max(0, Math.floor(minX / fieldCell));
+    const gy0 = Math.max(0, Math.floor(minY / fieldCell));
+    const gx1 = Math.min(fieldW - 1, Math.ceil(maxX / fieldCell));
+    const gy1 = Math.min(fieldH - 1, Math.ceil(maxY / fieldCell));
+
+    const p1 = (seed % 997) * 0.031;
+    for (let gy = gy0; gy <= gy1; gy++) {
+      const py = gy * fieldCell;
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const px = gx * fieldCell;
+        let sum = 0;
+        for (let i = 0; i < iconMeta.length; i++) {
+          const ic = iconMeta[i];
+          const dx = Math.max(0, Math.abs(px - ic.cx) - ic.hw);
+          const dy = Math.max(0, Math.abs(py - ic.cy) - ic.hh);
+          if (dx > pad || dy > pad) continue;
+          const d = Math.hypot(dx, dy);
+          const u = d * inv;
+          if (u < 2.8) sum += Math.exp(-u * u * 1.15);
+        }
+        if (sum > 0.12) {
+          // Gentle botanical waviness so edges feel organic like floating leaves.
+          const wobble =
+            Math.sin(px * 0.055 + py * 0.032 + p1) * 0.075 +
+            Math.cos(px * 0.034 - py * 0.068 - p1) * 0.055;
+          sum += wobble * Math.min(1, sum);
+        }
+        fieldGrid[gy * fieldW + gx] = sum;
+      }
+    }
+  }
+
+  // Group nearby icons into connected clusters (to place delicate hyacinth flowers on larger mats).
+  function findClusters(icons, mergeDist) {
+    const n = icons.length;
+    const seen = new Array(n).fill(false);
+    const clusters = [];
+    for (let i = 0; i < n; i++) {
+      if (seen[i]) continue;
+      const group = [];
+      const stack = [i];
+      seen[i] = true;
+      while (stack.length) {
+        const cur = stack.pop();
+        group.push(icons[cur]);
+        const acx = icons[cur].x + icons[cur].w * 0.5;
+        const acy = icons[cur].y + icons[cur].h * 0.5;
+        for (let j = 0; j < n; j++) {
+          if (seen[j]) continue;
+          const bcx = icons[j].x + icons[j].w * 0.5;
+          const bcy = icons[j].y + icons[j].h * 0.5;
+          if (Math.hypot(acx - bcx, acy - bcy) <= mergeDist) {
+            seen[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+      clusters.push(group);
+    }
+    return clusters;
+  }
+
+  function drawLeaf(ctx, x, y, r, angle, pal, wetAlpha, m) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Subtle shadow underneath each bulbous water hyacinth leaf.
+    ctx.fillStyle = 'rgba(4,16,12,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(2.2, 3.2, r * 0.92, r * 1.06, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rounded glossy water hyacinth leaf blade (spoon/heart shaped).
+    const lg = ctx.createRadialGradient(-r * 0.25, -r * 0.28, r * 0.08, 0, 0, r * 1.15);
+    lg.addColorStop(0, pal[2]);
+    lg.addColorStop(0.55, pal[1]);
+    lg.addColorStop(1, pal[0]);
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.98);
+    ctx.bezierCurveTo(-r * 1.08, r * 0.65, -r * 1.08, -r * 0.62, 0, -r * 0.98);
+    ctx.bezierCurveTo(r * 1.08, -r * 0.62, r * 1.08, r * 0.65, 0, r * 0.98);
+    ctx.closePath();
+    ctx.fill();
+
+    // Thin pale rim highlight so overlapping leaves separate cleanly.
+    ctx.strokeStyle = 'rgba(182,230,158,0.16)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    // Curved veins characteristic of kochuripana.
+    ctx.strokeStyle = m.vein;
+    ctx.lineWidth = Math.max(0.65, r * 0.055);
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.72);
+    ctx.lineTo(0, -r * 0.72);
+    ctx.stroke();
+
+    ctx.lineWidth = Math.max(0.5, r * 0.036);
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.45);
+      ctx.quadraticCurveTo(s * r * 0.42, r * 0.1, s * r * 0.34, -r * 0.48);
+      ctx.stroke();
+    }
+
+    // Wet glossy rain sheen dot.
+    if (wetAlpha > 0) {
+      ctx.fillStyle = m.wet;
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.24, -r * 0.28, r * 0.22, r * 0.12, -0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawHyacinthFlower(ctx, x, y, size, seed, m) {
+    const rng = mulberry32(seed);
+    const florets = 4 + Math.floor(rng() * 3); // 4–6 lilac blooms per spike.
+    ctx.save();
+    ctx.translate(x, y);
+
+    ctx.fillStyle = 'rgba(10,18,16,0.34)';
+    ctx.beginPath();
+    ctx.arc(2, 3, size * 1.12, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let f = 0; f < florets; f++) {
+      const a = (f / florets) * Math.PI * 2 + rng() * 0.5;
+      const dist = f === 0 ? 0 : size * lerp(0.45, 0.78, rng());
+      const fx = Math.cos(a) * dist;
+      const fy = Math.sin(a) * dist;
+      const pr = size * lerp(0.36, 0.48, rng());
+
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(a);
+
+      // 6 soft lavender petals.
+      for (let p = 0; p < 6; p++) {
+        const pa = (p / 6) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(pa);
+        const pg = ctx.createRadialGradient(0, -pr * 0.5, pr * 0.08, 0, -pr * 0.5, pr);
+        pg.addColorStop(0, m.petalLight);
+        pg.addColorStop(0.65, m.petalMid);
+        pg.addColorStop(1, m.petalDark);
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.ellipse(0, -pr * 0.68, pr * 0.42, pr * 0.68, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Signature water hyacinth golden eye mark on the upper petal.
+      ctx.fillStyle = m.petalDark;
+      ctx.beginPath();
+      ctx.arc(0, -pr * 0.55, pr * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = m.petalSpot;
+      ctx.beginPath();
+      ctx.arc(0, -pr * 0.58, pr * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function renderMatLayer(ctx, w, h, icons, P, seed, m) {
+    if (!icons.length || !fieldGrid) return;
+
+    // 1) Paint soft metaball mask + outer shadow + water meniscus rim from the cached grid.
+    const matMask = document.createElement('canvas');
+    matMask.width = fieldW;
+    matMask.height = fieldH;
+    const mctx = matMask.getContext('2d');
+    const img = mctx.createImageData(fieldW, fieldH);
+    const data = img.data;
+
+    const hex = m.matDark.slice(1);
+    const mr = parseInt(hex.slice(0, 2), 16);
+    const mg = parseInt(hex.slice(2, 4), 16);
+    const mb = parseInt(hex.slice(4, 6), 16);
+
+    const rimMask = document.createElement('canvas');
+    rimMask.width = fieldW;
+    rimMask.height = fieldH;
+    const rctx = rimMask.getContext('2d');
+    const rimg = rctx.createImageData(fieldW, fieldH);
+    const rdata = rimg.data;
+
+    const shadMask = document.createElement('canvas');
+    shadMask.width = fieldW;
+    shadMask.height = fieldH;
+    const sctx = shadMask.getContext('2d');
+    const simg = sctx.createImageData(fieldW, fieldH);
+    const sdata = simg.data;
+
+    for (let i = 0; i < fieldGrid.length; i++) {
+      const v = fieldGrid[i];
+      const idx = i * 4;
+      if (v >= 0.88) {
+        const a = v >= 1.05 ? 255 : Math.round(((v - 0.88) / 0.17) * 255);
+        data[idx] = mr;
+        data[idx + 1] = mg;
+        data[idx + 2] = mb;
+        data[idx + 3] = a;
+      }
+      if (v >= 0.66) {
+        const sa = v >= 0.92 ? 128 : Math.round(((v - 0.66) / 0.26) * 128);
+        sdata[idx] = 4;
+        sdata[idx + 1] = 16;
+        sdata[idx + 2] = 16;
+        sdata[idx + 3] = sa;
+      }
+      if (v >= 0.72 && v <= 0.90) {
+        const t = 1 - Math.abs(v - 0.81) / 0.09;
+        const ra = Math.round(t * 46);
+        rdata[idx] = 178;
+        rdata[idx + 1] = 236;
+        rdata[idx + 2] = 228;
+        rdata[idx + 3] = ra;
+      }
+    }
+    mctx.putImageData(img, 0, 0);
+    sctx.putImageData(simg, 0, 0);
+    rctx.putImageData(rimg, 0, 0);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(shadMask, 5, 7, fieldW * fieldCell, fieldH * fieldCell);
+    ctx.drawImage(rimMask, 0, 0, fieldW * fieldCell, fieldH * fieldCell);
+    ctx.drawImage(matMask, 0, 0, fieldW * fieldCell, fieldH * fieldCell);
+
+    // 2) Scatter glossy rounded kochuripana leaves organically along & inside every mat.
+    const leafPalettes = [m.leafA, m.leafB, m.leafC];
+    const spacing = Math.max(17, Math.min(28, P.sigma * 0.28));
+    const cols = Math.ceil(w / spacing);
+    const rows = Math.ceil(h / spacing);
+    const edgeLeaves = [];
+    const innerLeaves = [];
+    leafGlints = [];
+
+    for (let gy = 0; gy <= rows; gy++) {
+      for (let gx = 0; gx <= cols; gx++) {
+        const jx = (hash2(gx, gy, seed + 13) - 0.5) * spacing * 0.72;
+        const jy = (hash2(gx, gy, seed + 29) - 0.5) * spacing * 0.72;
+        const px = gx * spacing + jx;
+        const py = gy * spacing + jy;
+        const fv = sampleFieldAt(px, py);
+        if (fv < 0.80) continue;
+
+        const dfx = sampleFieldAt(px + 10, py) - sampleFieldAt(px - 10, py);
+        const dfy = sampleFieldAt(px, py + 10) - sampleFieldAt(px, py - 10);
+        const outAngle = (Math.abs(dfx) + Math.abs(dfy) > 0.01)
+          ? Math.atan2(-dfy, -dfx) + Math.PI * 0.5
+          : hash2(gx, gy, seed + 71) * Math.PI * 2;
+        const jitterAngle = (hash2(gx, gy, seed + 97) - 0.5) * 0.9;
+        const r = lerp(12, 22, hash2(gx, gy, seed + 43)) * (fv < 1.0 ? 0.95 : 1.08);
+        const pal = leafPalettes[(gx * 7 + gy * 13 + seed) % leafPalettes.length];
+        const entry = { x: px, y: py, r, angle: outAngle + jitterAngle, pal, fv, seed: hash2(gx, gy, seed + 131) };
+
+        if (fv < 1.08) edgeLeaves.push(entry);
+        else innerLeaves.push(entry);
+
+        if (entry.seed > 0.72) leafGlints.push({ x: px, y: py, phase: entry.seed * 6.28 });
+      }
+    }
+
+    for (const lf of edgeLeaves) drawLeaf(ctx, lf.x, lf.y, lf.r, lf.angle, lf.pal, 0.8, m);
+    for (const lf of innerLeaves) drawLeaf(ctx, lf.x, lf.y, lf.r, lf.angle, lf.pal, 0.65, m);
+
+    // Subtle dark shade right beneath each icon so white labels stay razor sharp.
+    for (let i = 0; i < icons.length; i++) {
+      const ic = icons[i];
+      const cx = ic.x + ic.w * 0.5;
+      const cy = ic.y + ic.h * 0.5;
+      const r = Math.max(ic.w, ic.h) * 0.62;
+      const ig = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+      ig.addColorStop(0, 'rgba(6,20,14,0.34)');
+      ig.addColorStop(1, 'rgba(6,20,14,0)');
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3) Add delicate violet water hyacinth flowers on larger clusters.
+    const flowerAmt = clamp(P.flowers, 0, 1);
+    if (flowerAmt > 0.05) {
+      const mergeDist = Math.max(120, P.sigma * 2.15);
+      const clusters = findClusters(icons, mergeDist);
+      for (let ci = 0; ci < clusters.length; ci++) {
+        const group = clusters[ci];
+        if (group.length < 2) continue;
+        const desired = Math.max(1, Math.round((group.length * 0.42) * flowerAmt));
+        const rng = mulberry32(seed ^ (ci * 919 + 41));
+        let placed = 0;
+        for (let attempt = 0; attempt < desired * 12 && placed < desired; attempt++) {
+          const anchor = group[Math.floor(rng() * group.length)];
+          const ang = rng() * Math.PI * 2;
+          const dist = Math.max(anchor.w, anchor.h) * lerp(0.55, 0.88, rng());
+          const fx = anchor.x + anchor.w * 0.5 + Math.cos(ang) * dist;
+          const fy = anchor.y + anchor.h * 0.5 + Math.sin(ang) * dist;
+          if (sampleFieldAt(fx, fy) < 0.90) continue;
+          let tooClose = false;
+          for (const ic of group) {
+            if (Math.hypot(fx - (ic.x + ic.w * 0.5), fy - (ic.y + ic.h * 0.5)) < 40) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+          drawHyacinthFlower(ctx, fx, fy, lerp(11, 15.5, rng()), (seed + ci * 113 + attempt * 17) | 0, m);
+          placed++;
+        }
+      }
+    }
+  }
+
+  function ensureRainStreaks(seed) {
+    if (streakSeed === seed && rainStreaks.length) return;
+    streakSeed = seed;
+    const rng = mulberry32(seed ^ 0x51a7);
+    rainStreaks = [];
+    for (let i = 0; i < 140; i++) {
+      rainStreaks.push({
+        x: rng(),
+        y: rng(),
+        len: lerp(16, 34, rng()),
+        speed: lerp(0.8, 1.45, rng()),
+        alpha: lerp(0.14, 0.32, rng())
+      });
+    }
+  }
+
+  function spawnDrop(x, y, maxR, speed, strength) {
+    drops.push({ x, y, r: 2, maxR, speed, alpha: strength });
+    if (drops.length > 72) drops.shift();
+  }
+
+  function drawStatic(ctx, w, h, s, icons, P, seed) {
+    const m = MOODS[clamp(Math.round(P.mood), 0, MOODS.length - 1)];
+    const g = ctx.createRadialGradient(w * 0.42, h * 0.34, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
+    g.addColorStop(0, m.water[1]);
+    g.addColorStop(0.58, m.water[0]);
+    g.addColorStop(1, m.water[2]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft overcast monsoon sky reflection across the pond surface.
+    const ref = ctx.createRadialGradient(w * 0.72, h * 0.22, 20, w * 0.72, h * 0.22, Math.max(w, h) * 0.46);
+    ref.addColorStop(0, m.sheen + '0.11)');
+    ref.addColorStop(0.5, m.sheen + '0.035)');
+    ref.addColorStop(1, m.sheen + '0)');
+    ctx.fillStyle = ref;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle underwater pebbles & mossy pond floor texture.
+    const rng = mulberry32(seed ^ 0x3f12);
+    const pebbleCount = Math.round(70 * Math.max(0.7, (w * h) / (1440 * 900)));
+    for (let i = 0; i < pebbleCount; i++) {
+      const px = rng() * w;
+      const py = rng() * h;
+      const rx = lerp(6, 20, rng());
+      const ry = rx * lerp(0.55, 0.92, rng());
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(rng() * Math.PI);
+      ctx.fillStyle = m.pebble[i % m.pebble.length];
+      ctx.globalAlpha = lerp(0.22, 0.50, rng());
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    buildField(w, h, icons, P.sigma, seed);
+    renderMatLayer(ctx, w, h, icons, P, seed, m);
+  }
+
+  function onIcons(icons, w, h, P, seed, instant) {
+    const hash = icons.map(i => Math.round(i.x) + ',' + Math.round(i.y)).join('|');
+    if (hash === lastIconHash) return;
+    lastIconHash = hash;
+    if (instant) return; // Keep initial load free of stray rings over leaves.
+    // Launch gentle ripples strictly in open water right beside moved icons.
+    const cap = Math.min(icons.length, 6);
+    for (let i = 0; i < cap; i++) {
+      const ic = icons[i];
+      const cx = ic.x + ic.w * 0.5;
+      const cy = ic.y + ic.h * 0.5;
+      for (let t = 0; t < 6; t++) {
+        const a = (t / 6) * Math.PI * 2 + Math.random() * 0.4;
+        const rx = cx + Math.cos(a) * (P.sigma * 1.15);
+        const ry = cy + Math.sin(a) * (P.sigma * 1.15);
+        if (sampleFieldAt(rx, ry) < 0.72) {
+          spawnDrop(rx, ry, Math.max(85, P.sigma * 1.35), 54, 0.42);
+          break;
+        }
+      }
+    }
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    const m = MOODS[clamp(Math.round(P.mood), 0, MOODS.length - 1)];
+    const rate = clamp(P.rainRate, 0, 1);
+    const spd = Math.max(0, P.speed);
+
+    if (!drops.length && rate > 0.05) {
+      const rng = mulberry32(seed ^ 0x82b);
+      const initCount = Math.round(lerp(8, 22, rate));
+      for (let i = 0; i < initCount * 3 && drops.length < initCount; i++) {
+        const x = rng() * w;
+        const y = rng() * h;
+        if (sampleFieldAt(x, y) >= 0.72) continue;
+        const maxR = lerp(55, 135, rng());
+        drops.push({
+          x, y,
+          r: rng() * maxR * 0.75,
+          maxR,
+          speed: lerp(38, 66, rng()),
+          alpha: lerp(0.38, 0.68, rng())
+        });
+      }
+    }
+
+    // Spawn raindrops strictly on open pond water (never on top of kochuripana mats).
+    if (dt > 0 && spd > 0 && rate > 0.01) {
+      spawnAcc += dt * lerp(0.8, 8.2, rate * rate) * spd;
+      while (spawnAcc >= 1) {
+        spawnAcc -= 1;
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        if (sampleFieldAt(x, y) < 0.72) {
+          spawnDrop(x, y, 60 + Math.random() * 105, 38 + Math.random() * 32, 0.34 + Math.random() * 0.30);
+        }
+      }
+    }
+
+    // Expanding concentric pond ripples.
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const d = drops[i];
+      if (dt > 0 && spd > 0) d.r += d.speed * spd * dt;
+      const p = d.r / d.maxR;
+      if (p >= 1) { drops.splice(i, 1); continue; }
+      const fade = (1 - p) * (1 - p) * d.alpha;
+
+      ctx.strokeStyle = m.ring + fade.toFixed(3) + ')';
+      ctx.lineWidth = lerp(1.9, 0.65, p);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (d.r > 16) {
+        ctx.strokeStyle = m.ring + (fade * 0.52).toFixed(3) + ')';
+        ctx.lineWidth = lerp(1.15, 0.45, p);
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r - 11, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (d.r > 32) {
+        ctx.strokeStyle = m.ring + (fade * 0.28).toFixed(3) + ')';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r - 22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (p < 0.08) {
+        ctx.fillStyle = m.ring + ((1 - p / 0.08) * 0.72).toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Tiny soft sparkling raindrops glinting occasionally on kochuripana leaves.
+    if (leafGlints.length && rate > 0.05) {
+      for (let i = 0; i < leafGlints.length; i += 2) {
+        const lg = leafGlints[i];
+        const pulse = Math.sin(t * 2.4 * Math.max(0.25, spd) + lg.phase);
+        if (pulse < 0.88) continue;
+        const a = ((pulse - 0.88) / 0.12) * 0.45 * rate;
+        ctx.fillStyle = m.ring + a.toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.arc(lg.x, lg.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Light angled rain streaks falling across the pond scene.
+    const streakAmt = clamp(P.rainStreaks, 0, 1);
+    if (streakAmt > 0.02) {
+      ensureRainStreaks(seed);
+      const count = Math.round(rainStreaks.length * streakAmt);
+      const driftX = -0.14;
+      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < count; i++) {
+        const st = rainStreaks[i];
+        const progress = (st.y + t * st.speed * Math.max(0.2, spd) * 0.65) % 1.15 - 0.08;
+        const x = (((st.x + progress * driftX) % 1.12) + 1.12) % 1.12 * w - w * 0.06;
+        const y = progress * h;
+        ctx.strokeStyle = m.streak + (st.alpha * (0.45 + 0.55 * streakAmt)).toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + st.len * driftX, y + st.len);
+        ctx.stroke();
+      }
+    }
+  }
+
+  DesklandKit.start({
+    bg: '#0b2629',
+    morphMs: 280,
+    defaults: { sigma: 78, rainRate: 0.65, rainStreaks: 0.55, flowers: 0.65, speed: 1, mood: 0 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic,
+    onIcons
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

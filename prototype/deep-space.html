@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Cosmic Black Hole</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, hash2, clamp, lerp } = DesklandKit;
+
+  // Load cinematic black hole background + photorealistic volcanic asteroids + sci-fi starfighter.
+  const bgImg = new Image();
+  const rockImgs = [new Image(), new Image()];
+  const shipImg = new Image();
+  let assetsReady = 0;
+
+  function onAssetLoad() {
+    assetsReady++;
+    window.cacheOK = false;
+    if (window.paused && typeof window.draw === 'function') window.draw(performance.now());
+  }
+  bgImg.onload = onAssetLoad;
+  rockImgs[0].onload = onAssetLoad;
+  rockImgs[1].onload = onAssetLoad;
+  shipImg.onload = onAssetLoad;
+  bgImg.src = 'assets/blackhole-bg.jpg';
+  rockImgs[0].src = 'assets/asteroid-1.png';
+  rockImgs[1].src = 'assets/asteroid-2.png';
+  shipImg.src = 'assets/starfighter.png';
+
+  const PALETTES = [
+    {
+      // Cosmic Fire & Cyan (matches the fiery orange / violet / electric blue reference)
+      tint: null,
+      warm: 'rgba(255,148,58,',
+      cool: 'rgba(72,216,255,',
+      violet: 'rgba(182,88,255,',
+      rimHot: '#ffe29c',
+      flameA: '#78f5ff',
+      flameB: '#ff9648',
+      shipTrim: '#5ce4ff'
+    },
+    {
+      // Neon Violet Surge
+      tint: 'rgba(110,38,210,0.22)',
+      warm: 'rgba(222,94,255,',
+      cool: 'rgba(98,176,255,',
+      violet: 'rgba(166,76,255,',
+      rimHot: '#f4c8ff',
+      flameA: '#a6e8ff',
+      flameB: '#d978ff',
+      shipTrim: '#c278ff'
+    },
+    {
+      // Deep Sapphire Void
+      tint: 'rgba(14,72,158,0.26)',
+      warm: 'rgba(94,224,255,',
+      cool: 'rgba(64,148,255,',
+      violet: 'rgba(130,118,255,',
+      rimHot: '#d4fcff',
+      flameA: '#7efcff',
+      flameB: '#6b9aff',
+      shipTrim: '#4de4ff'
+    }
+  ];
+
+  // Exact measured center of the event horizon inside 16:9 blackhole-bg.jpg.
+  const BH_U = 0.4981;
+  const BH_V = 0.478;
+
+  let pulledRocks = [];
+  let vortexStreams = [];
+  let iconSparks = [];
+  let initSeed = -1;
+  let bhCenter = { x: 640, y: 360, r: 90 };
+
+  function computeCoverPlacement(img, w, h) {
+    const iw = img.naturalWidth || 2000;
+    const ih = img.naturalHeight || 1333;
+    const scale = Math.max(w / iw, h / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    const dx = (w - dw) * 0.5;
+    const dy = (h - dh) * 0.5;
+    return { dx, dy, dw, dh, scale };
+  }
+
+  function ensureParticles(w, h, seed) {
+    if (initSeed === seed && pulledRocks.length) return;
+    initSeed = seed;
+    const rng = mulberry32(seed ^ 0x77b);
+    pulledRocks = [];
+    const maxR = Math.hypot(w * 0.54, h * 0.54);
+    for (let i = 0; i < 34; i++) {
+      const dist = lerp(0.24, 1.08, rng()) * maxR;
+      pulledRocks.push({
+        sprite: i % 2,
+        angle: rng() * Math.PI * 2,
+        dist,
+        maxDist: maxR * lerp(0.86, 1.15, rng()),
+        size: lerp(14, 38, Math.pow(rng(), 1.5)),
+        spin: rng() * Math.PI * 2,
+        spinSpd: lerp(-1.4, 1.4, rng()),
+        speed: lerp(0.55, 1.25, rng()),
+        flip: rng() < 0.5 ? -1 : 1
+      });
+    }
+    vortexStreams = [];
+    for (let i = 0; i < 88; i++) {
+      vortexStreams.push({
+        angle: rng() * Math.PI * 2,
+        dist: lerp(0.14, 0.96, rng()),
+        speed: lerp(0.55, 1.45, rng()),
+        len: lerp(0.09, 0.22, rng()),
+        alpha: lerp(0.18, 0.62, rng()),
+        w: lerp(1.0, 2.4, rng()),
+        kind: i % 3
+      });
+    }
+    iconSparks = [];
+    for (let i = 0; i < 72; i++) {
+      iconSparks.push({ phase: rng(), speed: lerp(0.55, 1.35, rng()), spread: (rng() - 0.5) * 0.85, size: lerp(1.0, 2.3, rng()) });
+    }
+  }
+
+  function drawStatic(ctx, w, h, s, icons, P, seed) {
+    const palIdx = clamp(Math.round(P.palette), 0, PALETTES.length - 1);
+    const pal = PALETTES[palIdx];
+
+    ctx.fillStyle = '#04020a';
+    ctx.fillRect(0, 0, w, h);
+
+    if (bgImg.complete && bgImg.naturalWidth > 0) {
+      const p = computeCoverPlacement(bgImg, w, h);
+      ctx.drawImage(bgImg, p.dx, p.dy, p.dw, p.dh);
+      bhCenter = {
+        x: p.dx + p.dw * BH_U,
+        y: p.dy + p.dh * BH_V,
+        r: Math.min(p.dw, p.dh) * 0.148
+      };
+    } else {
+      bhCenter = { x: w * 0.5, y: h * 0.47, r: Math.min(w, h) * 0.15 };
+    }
+
+    if (pal.tint) {
+      ctx.fillStyle = pal.tint;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Gentle vignette around edges so icons pop cleanly over both fiery left & bright blue right!
+    const vg = ctx.createRadialGradient(bhCenter.x, bhCenter.y, bhCenter.r * 1.4, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(2,2,8,0.42)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // Subtle tilted relativistic plasma shimmer aligned seamlessly to Gargantua's ~12-degree accretion disk.
+  function drawBlackHoleMotion(ctx, w, h, t, pal, glowAmt) {
+    const cx = bhCenter.x;
+    const cy = bhCenter.y;
+    const r = bhCenter.r;
+    const intensity = 0.35 + 0.65 * clamp(glowAmt, 0, 1);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.18); // Match the exact ~10-12 degree tilt of the real accretion disk!
+    ctx.globalCompositeOperation = 'screen';
+
+    // Soft orbiting relativistic energy filaments hugging the tilted disk plane.
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5;
+      const rx = r * (1.85 + f * 1.45);
+      const ry = rx * 0.22;
+      const a0 = t * (0.95 - f * 0.28) + i * 1.35;
+      const len = lerp(0.55, 1.35, (i * 31 % 10) / 10);
+      const col = i % 3 === 0 ? pal.violet : (i % 2 === 0 ? pal.warm : pal.cool);
+      const pulse = 0.65 + 0.35 * Math.sin(t * 2.0 + i * 1.8);
+      ctx.strokeStyle = col + ((0.22 - f * 0.08) * pulse * intensity).toFixed(3) + ')';
+      ctx.lineWidth = lerp(8.5, 3.0, f);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, a0, a0 + len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Cache warm (orange-lit) and cool (cyan-lit) pre-tinted rock sprites offscreen so zero box bleed occurs!
+  const tintedCache = new Map();
+  function getTintedRock(spriteIdx, warm, palKey, tintCol) {
+    const key = spriteIdx + '|' + (warm ? 'w' : 'c') + '|' + palKey;
+    if (tintedCache.has(key)) return tintedCache.get(key);
+    const img = rockImgs[spriteIdx];
+    if (!img || !img.complete || !img.naturalWidth) return null;
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(img, 0, 0);
+    cctx.globalCompositeOperation = 'source-atop';
+    cctx.fillStyle = tintCol + '0.18)';
+    cctx.fillRect(0, 0, c.width, c.height);
+    cctx.globalCompositeOperation = 'source-over';
+    tintedCache.set(key, c);
+    return c;
+  }
+
+  function drawRealAsteroid(ctx, spriteIdx, cx, cy, size, rot, flipX, alpha, warmBias, pal, palIdx) {
+    const tintCol = warmBias > 0 ? pal.warm : pal.cool;
+    const sprite = getTintedRock(spriteIdx, warmBias > 0, palIdx, tintCol) || rockImgs[spriteIdx];
+    if (!sprite || !(sprite.naturalWidth || sprite.width)) return;
+    const sw = sprite.naturalWidth || sprite.width;
+    const sh = sprite.naturalHeight || sprite.height;
+    const aspect = sh / sw;
+    const dw = size * 2;
+    const dh = dw * aspect;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(flipX, 1);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite, -dw * 0.5, -dh * 0.5, dw, dh);
+    ctx.restore();
+  }
+
+  // Draw the photorealistic sci-fi starfighter straining at full thrust to escape the supermassive black hole!
+  function drawEscapingSpaceship(ctx, w, h, t, pal, spd) {
+    const shakeX = Math.sin(t * 26 * Math.max(0.4, spd)) * 1.8 + Math.cos(t * 17) * 1.1;
+    const shakeY = Math.cos(t * 22 * Math.max(0.4, spd)) * 1.6 + Math.sin(t * 13) * 1.0;
+    const sx = w * 0.81 + shakeX;
+    const sy = h * 0.36 + shakeY;
+    const shipW = clamp(Math.min(w, h) * 0.20, 128, 250);
+    const tilt = -0.14 + Math.sin(t * 3.2) * 0.025;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(tilt);
+
+    // Roaring twin cyan-white ion thruster jets blasting straight back toward the black hole!
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const flicker = 0.84 + 0.32 * Math.sin(t * 36) * Math.cos(t * 21);
+    const fLen = shipW * 0.56 * flicker;
+    const nozzles = [
+      { x: -shipW * 0.34, y: -shipW * 0.02 },
+      { x: -shipW * 0.30, y: shipW * 0.075 }
+    ];
+    for (const nz of nozzles) {
+      const fg = ctx.createLinearGradient(nz.x, nz.y, nz.x - fLen, nz.y);
+      fg.addColorStop(0, '#ffffff');
+      fg.addColorStop(0.22, '#7bf7ff');
+      fg.addColorStop(0.60, 'rgba(72,168,255,0.68)');
+      fg.addColorStop(1, 'rgba(90,120,255,0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(nz.x, nz.y - shipW * 0.036);
+      ctx.quadraticCurveTo(nz.x - fLen * 0.52, nz.y - shipW * 0.018, nz.x - fLen, nz.y);
+      ctx.quadraticCurveTo(nz.x - fLen * 0.52, nz.y + shipW * 0.018, nz.x, nz.y + shipW * 0.036);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Glowing ion sparks ripped backward toward the black hole.
+    for (let i = 0; i < 8; i++) {
+      const sp = ((t * 3.4 + i * 0.13) % 1);
+      const px = -shipW * 0.34 - sp * fLen * 1.4;
+      const py = Math.sin(i * 4.1 + t * 8) * (4 + sp * 14);
+      ctx.fillStyle = i % 2 === 0 ? '#a8faff' : '#c098ff';
+      ctx.globalAlpha = (1 - sp) * 0.82;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2 * (1 - sp * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    if (shipImg.complete && shipImg.naturalWidth > 0) {
+      const aspect = shipImg.naturalHeight / shipImg.naturalWidth;
+      const dh = shipW * aspect;
+      ctx.drawImage(shipImg, -shipW * 0.5, -dh * 0.5, shipW, dh);
+    }
+
+    ctx.restore();
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    const palIdx = clamp(Math.round(P.palette), 0, PALETTES.length - 1);
+    const pal = PALETTES[palIdx];
+    const spd = Math.max(0, P.speed);
+    const neb = clamp(P.nebula, 0, 1);
+    const pullRate = clamp(P.comets, 0, 1);
+    const cx = bhCenter.x;
+    const cy = bhCenter.y;
+    const coreR = bhCenter.r;
+
+    ensureParticles(w, h, seed);
+
+    // 1) Animated swirling plasma halo right over the cosmic black hole.
+    drawBlackHoleMotion(ctx, w, h, t * Math.max(0.2, spd), pal, neb);
+
+    // 2) Spiraling fiery/violet/cyan dust streams pulled straight into the vortex!
+    const maxR = Math.hypot(w * 0.54, h * 0.54);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < vortexStreams.length; i++) {
+      const d = vortexStreams[i];
+      if (dt > 0 && spd > 0) {
+        d.dist -= dt * spd * 0.105 * d.speed;
+        d.angle += dt * spd * (0.48 / Math.max(0.18, d.dist)) * 0.58;
+        if (d.dist < 0.17) {
+          d.dist = lerp(0.72, 1.05, Math.random());
+          d.angle = Math.random() * Math.PI * 2;
+        }
+      }
+      const r0 = d.dist * maxR;
+      const r1 = Math.min(maxR, (d.dist + 0.05) * maxR);
+      const x0 = cx + Math.cos(d.angle) * r0;
+      const y0 = cy + Math.sin(d.angle) * r0 * 0.86;
+      const x1 = cx + Math.cos(d.angle - d.len * 0.45) * r1;
+      const y1 = cy + Math.sin(d.angle - d.len * 0.45) * r1 * 0.86;
+      const fade = Math.sin(clamp((d.dist - 0.15) / 0.82, 0, 1) * Math.PI) * d.alpha * (0.45 + 0.55 * neb);
+      const col = x0 < cx ? (d.kind === 0 ? pal.warm : pal.violet) : pal.cool;
+      ctx.strokeStyle = col + fade.toFixed(3) + ')';
+      ctx.lineWidth = d.w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3) Photorealistic loose space asteroids spiraling inward into the black hole!
+    const rockCount = Math.round(lerp(8, pulledRocks.length, pullRate));
+    for (let i = 0; i < rockCount; i++) {
+      const rk = pulledRocks[i];
+      if (dt > 0 && spd > 0) {
+        const pullFactor = 1 + (1 - rk.dist / rk.maxDist) * 2.4;
+        rk.dist -= dt * spd * 46 * rk.speed * pullFactor;
+        rk.angle += dt * spd * (0.36 * pullFactor);
+        rk.spin += dt * spd * rk.spinSpd * pullFactor;
+        if (rk.dist < coreR * 0.96) {
+          rk.dist = rk.maxDist;
+          rk.angle = Math.random() * Math.PI * 2;
+        }
+      }
+      const rx = cx + Math.cos(rk.angle) * rk.dist;
+      const ry = cy + Math.sin(rk.angle) * rk.dist * 0.86;
+      if (Math.hypot(rx - w * 0.81, ry - h * 0.36) < 92) continue;
+      const norm = clamp((rk.dist - coreR) / (coreR * 2.2), 0, 1);
+      const size = rk.size * lerp(0.28, 1.0, norm);
+      const alpha = lerp(0.0, 0.95, clamp((rk.dist - coreR) / (coreR * 0.72), 0, 1));
+      drawRealAsteroid(ctx, rk.sprite, rx, ry, size, rk.spin, rk.flip, alpha, cx - rx, pal, palIdx);
+    }
+
+    // 4) Icon-anchored photorealistic craggy volcanic asteroids trembling under gravity pull!
+    if (icons.length) {
+      const rockSize = clamp(P.sigma * 0.50, 28, 66);
+      for (let i = 0; i < icons.length; i++) {
+        const ic = icons[i];
+        const baseX = ic.x + ic.w * 0.5;
+        const baseY = ic.y + ic.h * 0.48;
+        const dx = cx - baseX;
+        const dy = cy - baseY;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const ux = dx / dist;
+        const uy = dy / dist;
+
+        // Visible gentle gravitational tug + tremble pulling slightly toward the black hole!
+        const tugMag = 2.6 + Math.sin(t * 2.1 * Math.max(0.2, spd) + i * 1.7) * 1.8;
+        const vib = Math.sin(t * 15 * Math.max(0.2, spd) + i * 2.3) * 0.85;
+        const ix = baseX + ux * tugMag + (-uy) * vib;
+        const iy = baseY + uy * tugMag + ux * vib;
+        const rot = (hash2(i, 7, seed) - 0.5) * 2.2 + Math.sin(t * 0.9 * Math.max(0.2, spd) + i * 1.4) * 0.08;
+        const spriteIdx = (i + (seed & 1)) % 2;
+        const flipX = hash2(i, 11, seed) < 0.5 ? -1 : 1;
+
+        // Tiny glowing dust/grit fragments ripped off the rock's inner face toward the black hole!
+        const sparkCol = baseX < cx ? pal.warm : pal.cool;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (let k = 0; k < 2; k++) {
+          const sp = iconSparks[(i * 2 + k) % iconSparks.length];
+          const prog = (sp.phase + t * sp.speed * Math.max(0.2, spd) * 0.52) % 1;
+          const startDist = rockSize * 0.72;
+          const travel = Math.min(92, dist * 0.34);
+          const ang = Math.atan2(dy, dx) + sp.spread * prog;
+          const px = ix + Math.cos(ang) * (startDist + prog * travel);
+          const py = iy + Math.sin(ang) * (startDist + prog * travel);
+          const fade = Math.sin(prog * Math.PI) * 0.78;
+          ctx.fillStyle = sparkCol + fade.toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(px, py, sp.size * (1 - prog * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        drawRealAsteroid(ctx, spriteIdx, ix, iy, rockSize, rot, flipX, 0.98, dx, pal, palIdx);
+
+        // Soft dark readability cushion right beneath the white desktop icon label.
+        const lg = ctx.createRadialGradient(baseX, ic.y + ic.h * 0.80, 4, baseX, ic.y + ic.h * 0.80, 38);
+        lg.addColorStop(0, 'rgba(6,4,12,0.52)');
+        lg.addColorStop(1, 'rgba(6,4,12,0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(baseX, ic.y + ic.h * 0.80, 38, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 5) Struggling spaceship fighting at full throttle to escape the black hole!
+    drawEscapingSpaceship(ctx, w, h, t, pal, spd);
+  }
+
+  DesklandKit.start({
+    bg: '#04020a',
+    morphMs: 260,
+    defaults: { sigma: 92, nebula: 0.85, comets: 0.78, speed: 1, palette: 0 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

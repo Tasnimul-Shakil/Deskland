@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Anime Tree Swing</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, clamp, lerp } = DesklandKit;
+
+  // Seamless looping H.264 anime tree swing video (played muted, synced with wallpaper pause).
+  const video = document.createElement('video');
+  video.src = 'assets/anime-tree-swing.mp4';
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.autoplay = true;
+  video.preload = 'auto';
+  video.play().catch(() => {});
+
+  // Instant poster image while frame 0 buffers.
+  const poster = new Image();
+  poster.src = 'assets/anime-tree-swing-poster.jpg';
+
+  let lastPausedState = false;
+  let bankCanvas = null;
+  let bankKey = '';
+
+  // Draw ONE seamless, fluffy, sunlit Makoto Shinkai-style cumulus cloud at (cx, cy) with zero circle seams!
+  function drawCumulusCloud(ctx, cx, cy, rx, ry, seed, opacity, sunWarmth, labelShade) {
+    const rng = mulberry32(seed);
+    // Tightly overlapping domes all around (no harsh flat rectangle bottom edge!).
+    const puffs = [
+      { ox: -0.50 * rx, oy: 0.14 * ry, r: 0.46 * ry },
+      { ox: -0.26 * rx, oy: -0.06 * ry, r: 0.60 * ry },
+      { ox: 0.02 * rx, oy: -0.20 * ry, r: 0.72 * ry },
+      { ox: 0.30 * rx, oy: -0.04 * ry, r: 0.58 * ry },
+      { ox: 0.52 * rx, oy: 0.16 * ry, r: 0.44 * ry },
+      { ox: -0.22 * rx, oy: 0.24 * ry, r: 0.46 * ry },
+      { ox: 0.04 * rx, oy: 0.28 * ry, r: 0.48 * ry },
+      { ox: 0.28 * rx, oy: 0.24 * ry, r: 0.44 * ry }
+    ];
+    for (const p of puffs) {
+      p.ox += (rng() - 0.5) * rx * 0.05;
+      p.oy += (rng() - 0.5) * ry * 0.04;
+      p.r *= lerp(0.95, 1.06, rng());
+    }
+
+    // Build cloud into a tiny offscreen canvas so overlapping puffs fuse cleanly with ZERO internal seams!
+    const padX = rx * 1.45;
+    const padY = ry * 1.35;
+    const cw = Math.max(8, Math.ceil(padX * 2));
+    const ch = Math.max(8, Math.ceil(padY * 2));
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const g = c.getContext('2d');
+    const ox = cw * 0.5, oy = ch * 0.5;
+
+    // Outer unified cloud body silhouette (pure rounded puffs, zero hard corners).
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    for (const p of puffs) {
+      g.moveTo(ox + p.ox + p.r, oy + p.oy);
+      g.arc(ox + p.ox, oy + p.oy, p.r, 0, Math.PI * 2);
+    }
+    g.fill();
+
+    // Paint sunlit cream-white top fading into dreamy anime sky-blue belly strictly INSIDE the fused shape!
+    g.globalCompositeOperation = 'source-atop';
+    const warmR = Math.round(lerp(248, 255, sunWarmth));
+    const warmG = Math.round(lerp(252, 248, sunWarmth));
+    const warmB = Math.round(lerp(255, 234, sunWarmth));
+    const grad = g.createLinearGradient(0, oy - ry * 0.90, 0, oy + ry * 0.65);
+    grad.addColorStop(0, `rgb(${warmR},${warmG},${warmB})`);
+    grad.addColorStop(0.55, '#eef5ff');
+    grad.addColorStop(0.84, '#b8d4f4');
+    grad.addColorStop(1, '#8cb4e4');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, cw, ch);
+
+    // Subtle bright rim glow along upper crest.
+    g.fillStyle = `rgba(255,254,248,${(0.42 + 0.30 * sunWarmth).toFixed(2)})`;
+    g.beginPath();
+    g.arc(ox + rx * 0.06, oy - ry * 0.28, ry * 0.44, 0, Math.PI * 2);
+    g.fill();
+
+    ctx.save();
+    ctx.globalAlpha = clamp(opacity, 0.2, 1);
+    ctx.drawImage(c, cx - padX, cy - padY, cw, ch);
+    ctx.restore();
+
+    if (labelShade) {
+      const lg = ctx.createRadialGradient(cx, cy + ry * 0.28, 4, cx, cy + ry * 0.28, rx * 0.64);
+      lg.addColorStop(0, 'rgba(38,68,118,0.16)');
+      lg.addColorStop(1, 'rgba(38,68,118,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(cx, cy + ry * 0.28, rx * 0.64, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function findClusters(icons, mergeDist) {
+    const n = icons.length;
+    const seen = new Array(n).fill(false);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      if (seen[i]) continue;
+      const group = [];
+      const stack = [i];
+      seen[i] = true;
+      while (stack.length) {
+        const cur = stack.pop();
+        group.push(icons[cur]);
+        const acx = icons[cur].x + icons[cur].w * 0.5;
+        const acy = icons[cur].y + icons[cur].h * 0.5;
+        for (let j = 0; j < n; j++) {
+          if (seen[j]) continue;
+          const bcx = icons[j].x + icons[j].w * 0.5;
+          const bcy = icons[j].y + icons[j].h * 0.5;
+          if (Math.hypot(acx - bcx, acy - bcy) <= mergeDist) {
+            seen[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+      out.push(group);
+    }
+    return out;
+  }
+
+  // Pre-build ONE seamless fluffy metaball cloud layer for all multi-icon clusters (left side etc.)
+  // so there are ZERO ugly overlapping circle lines inside the cloud bank!
+  function ensureCloudBank(w, h, groups, P, seed) {
+    const sig = w + 'x' + h + '|' + P.sigma + '|' + P.sunGlow.toFixed(2) + '|' + seed + '|' +
+      groups.map(g => g.map(ic => Math.round(ic.x) + ',' + Math.round(ic.y)).join(';')).join('/');
+    if (bankCanvas && bankKey === sig) return bankCanvas;
+    bankKey = sig;
+
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    if (!groups.length) { bankCanvas = c; return c; }
+
+    const gctx = c.getContext('2d');
+    const cell = Math.max(5, Math.round(Math.min(w, h) / 130));
+    const fw = Math.ceil(w / cell) + 1;
+    const fh = Math.ceil(h / cell) + 1;
+    const field = new Float32Array(fw * fh);
+    const icons = groups.flat();
+    const inv = 1 / Math.max(28, P.sigma * 0.78);
+    const p1 = (seed % 997) * 0.031;
+
+    for (let gy = 0; gy < fh; gy++) {
+      const py = gy * cell;
+      for (let gx = 0; gx < fw; gx++) {
+        const px = gx * cell;
+        let sum = 0;
+        for (let i = 0; i < icons.length; i++) {
+          const ic = icons[i];
+          const dx = px - (ic.x + ic.w * 0.5);
+          const dy = py - (ic.y + ic.h * 0.5);
+          const d = Math.hypot(dx * 0.92, dy * 0.98);
+          const u = d * inv;
+          if (u < 2.8) sum += Math.exp(-u * u * 1.12);
+        }
+        if (sum > 0.14) {
+          sum += (Math.sin(px * 0.044 + py * 0.026 + p1) * 0.08 + Math.cos(px * 0.029 - py * 0.056) * 0.06) * Math.min(1, sum);
+        }
+        field[gy * fw + gx] = sum;
+      }
+    }
+
+    const mask = document.createElement('canvas');
+    mask.width = fw; mask.height = fh;
+    const mctx = mask.getContext('2d');
+    const img = mctx.createImageData(fw, fh);
+    const data = img.data;
+    const warm = clamp(P.sunGlow, 0, 1);
+
+    for (let gy = 0; gy < fh; gy++) {
+      const py = gy * cell;
+      for (let gx = 0; gx < fw; gx++) {
+        const i = gy * fw + gx;
+        const v = field[i];
+        if (v < 0.56) continue;
+        const a = v >= 0.74 ? 255 : Math.round(((v - 0.56) / 0.18) * 255);
+        // Fluffy sunlit white core fading into soft periwinkle-blue rim (matches single clouds!).
+        const lift = clamp((v - 0.56) * 2.1, 0, 1);
+        const yTint = clamp(py / Math.max(1, h), 0, 1) * 0.12;
+        const idx = i * 4;
+        data[idx] = Math.round(lerp(186, 255, Math.min(1, lift + warm * 0.08)));
+        data[idx + 1] = Math.round(lerp(214, 253, lift));
+        data[idx + 2] = Math.round(lerp(246, 255 - warm * 10, lift - yTint * 0.25));
+        data[idx + 3] = a;
+      }
+    }
+    mctx.putImageData(img, 0, 0);
+    gctx.imageSmoothingEnabled = true;
+    gctx.drawImage(mask, 0, 0, fw * cell, fh * cell);
+
+    // Very soft readability mist behind each label inside the cloud bank.
+    for (const ic of icons) {
+      const cx = ic.x + ic.w * 0.5;
+      const ly = ic.y + ic.h * 0.78;
+      const lg = gctx.createRadialGradient(cx, ly, 4, cx, ly, 34);
+      lg.addColorStop(0, 'rgba(38,68,118,0.16)');
+      lg.addColorStop(1, 'rgba(38,68,118,0)');
+      gctx.fillStyle = lg;
+      gctx.beginPath();
+      gctx.arc(cx, ly, 34, 0, Math.PI * 2);
+      gctx.fill();
+    }
+
+    bankCanvas = c;
+    return c;
+  }
+
+  function drawCoverMedia(ctx, media, mw, mh, w, h) {
+    if (!mw || !mh) return false;
+    const scale = Math.max(w / mw, h / mh);
+    const dw = mw * scale;
+    const dh = mh * scale;
+    const dx = (w - dw) * 0.5;
+    const dy = (h - dh) * 0.5;
+    ctx.drawImage(media, dx, dy, dw, dh);
+    return true;
+  }
+
+  // Fallback sky gradient before video/poster finishes decoding.
+  function drawStatic(ctx, w, h) {
+    const g = ctx.createLinearGradient(0, 0, w * 0.3, h);
+    g.addColorStop(0, '#2a66c4');
+    g.addColorStop(0.55, '#5da2ea');
+    g.addColorStop(1, '#a6d2fb');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    if (window.paused !== lastPausedState) {
+      lastPausedState = window.paused;
+      if (window.paused) video.pause();
+      else video.play().catch(() => {});
+    } else if (!window.paused && video.paused && video.readyState >= 2) {
+      video.play().catch(() => {});
+    }
+
+    // 1) Live animated anime tree swing video frame (falls back cleanly to poster while buffering).
+    const drewVideo = video.readyState >= 2 && drawCoverMedia(ctx, video, video.videoWidth, video.videoHeight, w, h);
+    if (!drewVideo && poster.complete && poster.naturalWidth > 0) {
+      drawCoverMedia(ctx, poster, poster.naturalWidth, poster.naturalHeight, w, h);
+    }
+
+    const cloudOpacity = clamp(P.cloudOpacity, 0.25, 1);
+    const sunGlow = clamp(P.sunGlow, 0, 1);
+    const drift = P.driftSpeed;
+
+    // 2) Clouds strictly at the TOP-CENTER sky ONLY (leaving tree, swing & sunbeams clear!).
+    const topAmt = clamp(P.topClouds, 0, 1);
+    if (topAmt > 0.05) {
+      const topSpecs = [
+        { u: 0.44, v: 0.068, rx: 0.084, ry: 0.052, ph: 0.0 },
+        { u: 0.58, v: 0.058, rx: 0.078, ry: 0.048, ph: 1.8 }
+      ];
+      const count = topAmt > 0.45 ? 2 : 1;
+      for (let i = 0; i < count; i++) {
+        const sp = topSpecs[i];
+        const sway = Math.sin(t * 0.24 * Math.max(0.15, drift) + sp.ph) * w * 0.028;
+        const cx = w * sp.u + sway;
+        const cy = h * sp.v + Math.cos(t * 0.34 + sp.ph) * 3;
+        drawCumulusCloud(ctx, cx, cy, w * sp.rx, h * sp.ry, seed + i * 71, cloudOpacity * (0.68 + 0.26 * topAmt), sunGlow, false);
+      }
+    }
+
+    // 3) Icon-adaptive anime clouds:
+    //    - Clustered icons (left side etc.) fuse into ONE seamless fluffy cloud bank.
+    //    - Every extra / separate icon anywhere on the desktop floats on its own seamless cloud!
+    if (icons.length) {
+      const mergeDist = Math.max(115, P.sigma * 1.9);
+      const clusters = findClusters(icons, mergeDist);
+      const multiGroups = clusters.filter(g => g.length >= 2);
+      const singleGroups = clusters.filter(g => g.length === 1);
+
+      if (multiGroups.length) {
+        const bank = ensureCloudBank(Math.round(w), Math.round(h), multiGroups, P, seed);
+        ctx.save();
+        ctx.globalAlpha = cloudOpacity * 0.88;
+        ctx.drawImage(bank, 0, 0, w, h);
+        ctx.restore();
+      }
+
+      for (let i = 0; i < singleGroups.length; i++) {
+        const ic = singleGroups[i][0];
+        const bob = Math.sin(t * 0.85 * Math.max(0.2, drift) + i * 1.4) * 2.5;
+        const cx = ic.x + ic.w * 0.5;
+        const cy = ic.y + ic.h * 0.56 + bob;
+        const rx = Math.max(ic.w * 0.80, P.sigma * 0.86);
+        const ry = Math.max(ic.h * 0.58, P.sigma * 0.56);
+        drawCumulusCloud(ctx, cx, cy, rx, ry, seed + i * 131 + Math.round(ic.x), cloudOpacity * 0.90, sunGlow, true);
+      }
+    }
+  }
+
+  DesklandKit.start({
+    bg: '#3f7ed4',
+    morphMs: 280,
+    defaults: { sigma: 80, topClouds: 0.75, cloudOpacity: 0.86, driftSpeed: 1, sunGlow: 0.55 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

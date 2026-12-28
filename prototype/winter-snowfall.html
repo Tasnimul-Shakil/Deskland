@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Winter Snowfall</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, hash2, clamp, lerp } = DesklandKit;
+
+  const TONES = [
+    {
+      // Morning Frost
+      sky: ['#b4cce0', '#d3e4f2', '#edf5fa'],
+      hillA: '#dbe9f4',
+      hillB: '#c4d8e8',
+      hillC: '#adc6dc',
+      pine: '#2f5061',
+      pineSnow: '#f4f9fd',
+      snowBase: [242, 248, 253],
+      snowShade: 'rgba(130,162,192,0.34)',
+      rim: 'rgba(255,255,255,0.68)',
+      snowmanHi: '#ffffff',
+      snowmanMid: '#e6f0f8',
+      snowmanLow: '#bfd3e6',
+      twig: '#594435',
+      coal: '#242c36',
+      carrot: '#e8792f',
+      scarves: ['#c94246', '#3372a8', '#3c8c7c', '#d18832'],
+      flake: 'rgba(255,255,255,',
+      star: 'rgba(255,255,255,',
+      moon: '#fffdf4',
+      labelShade: 'rgba(26,46,68,0.22)'
+    },
+    {
+      // Twilight Blue (default cozy winter night)
+      sky: ['#0f2038', '#1d3a5c', '#355c82'],
+      hillA: '#284668',
+      hillB: '#1c3450',
+      hillC: '#13243b',
+      pine: '#0f2030',
+      pineSnow: '#cde0f2',
+      snowBase: [216, 232, 247],
+      snowShade: 'rgba(8,20,38,0.48)',
+      rim: 'rgba(220,238,255,0.42)',
+      snowmanHi: '#f4f9ff',
+      snowmanMid: '#d5e5f5',
+      snowmanLow: '#9bb6d2',
+      twig: '#3a2b22',
+      coal: '#17202b',
+      carrot: '#f08234',
+      scarves: ['#d94c4f', '#3c82c2', '#399e8b', '#e09a38'],
+      flake: 'rgba(238,247,255,',
+      star: 'rgba(224,240,255,',
+      moon: '#eef6ff',
+      labelShade: 'rgba(10,22,40,0.42)'
+    },
+    {
+      // Cozy Dusk
+      sky: ['#26233d', '#4c3e5e', '#886578'],
+      hillA: '#4e4260',
+      hillB: '#352f4a',
+      hillC: '#232036',
+      pine: '#1c182a',
+      pineSnow: '#e6d8e0',
+      snowBase: [232, 222, 232],
+      snowShade: 'rgba(24,18,38,0.46)',
+      rim: 'rgba(255,228,224,0.38)',
+      snowmanHi: '#fff6f6',
+      snowmanMid: '#e6d8e4',
+      snowmanLow: '#b59fb8',
+      twig: '#422e2a',
+      coal: '#1f1926',
+      carrot: '#ee823c',
+      scarves: ['#d6505a', '#5a7fc4', '#4a9b8e', '#e2a148'],
+      flake: 'rgba(255,244,242,',
+      star: 'rgba(255,232,226,',
+      moon: '#ffead8',
+      labelShade: 'rgba(24,16,36,0.40)'
+    }
+  ];
+
+  let flakes = [];
+  let flakeSeed = -1;
+  let flakeRate = -1;
+  let fieldGrid = null;
+  let fieldW = 0, fieldH = 0, fieldCell = 6;
+  let sparkles = [];
+
+  function ensureFlakes(w, h, seed, rate) {
+    if (flakeSeed === seed && Math.abs(flakeRate - rate) < 0.02 && flakes.length) return;
+    flakeSeed = seed;
+    flakeRate = rate;
+    const rng = mulberry32(seed ^ 0x71e4);
+    const count = Math.round(lerp(28, 280, clamp(rate, 0, 1)) * Math.max(0.75, (w * h) / (1440 * 900)));
+    flakes = [];
+    for (let i = 0; i < count; i++) {
+      const layer = rng();
+      const r = layer > 0.9 ? lerp(3.2, 5.2, rng()) : layer > 0.48 ? lerp(1.7, 3.0, rng()) : lerp(0.9, 1.6, rng());
+      flakes.push({
+        x: rng(),
+        y: rng(),
+        r,
+        speed: lerp(0.032, 0.115, layer) * (0.75 + rng() * 0.5),
+        swayAmp: lerp(0.008, 0.026, rng()),
+        swayFreq: lerp(0.65, 1.75, rng()),
+        phase: rng() * Math.PI * 2,
+        alpha: layer > 0.9 ? lerp(0.32, 0.56, rng()) : lerp(0.50, 0.95, rng())
+      });
+    }
+  }
+
+  function buildField(w, h, icons, sigma, seed) {
+    fieldCell = Math.max(5, Math.round(Math.min(w, h) / 135));
+    fieldW = Math.ceil(w / fieldCell) + 1;
+    fieldH = Math.ceil(h / fieldCell) + 1;
+    fieldGrid = new Float32Array(fieldW * fieldH);
+    if (!icons.length) return;
+
+    const inv = 1 / Math.max(28, sigma * 0.80);
+    const meta = icons.map(ic => ({
+      cx: ic.x + ic.w * 0.5,
+      cy: ic.y + ic.h * 0.5,
+      hw: Math.max(6, ic.w * 0.12),
+      hh: Math.max(8, ic.h * 0.16)
+    }));
+    const pad = Math.max(150, sigma * 2.5);
+    const p1 = (seed % 977) * 0.029;
+    for (let gy = 0; gy < fieldH; gy++) {
+      const py = gy * fieldCell;
+      for (let gx = 0; gx < fieldW; gx++) {
+        const px = gx * fieldCell;
+        let sum = 0;
+        for (let i = 0; i < meta.length; i++) {
+          const ic = meta[i];
+          const dx = Math.max(0, Math.abs(px - ic.cx) - ic.hw);
+          const dy = Math.max(0, Math.abs(py - ic.cy) - ic.hh);
+          if (dx > pad || dy > pad) continue;
+          const d = Math.hypot(dx, dy);
+          const u = d * inv;
+          if (u < 2.8) sum += Math.exp(-u * u * 1.15);
+        }
+        if (sum > 0.14) {
+          sum += (Math.sin(px * 0.048 + py * 0.028 + p1) * 0.08 + Math.cos(px * 0.031 - py * 0.056) * 0.06) * Math.min(1, sum);
+        }
+        fieldGrid[gy * fieldW + gx] = sum;
+      }
+    }
+  }
+
+  function findClusters(icons, mergeDist) {
+    const n = icons.length;
+    const seen = new Array(n).fill(false);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      if (seen[i]) continue;
+      const group = [];
+      const stack = [i];
+      seen[i] = true;
+      while (stack.length) {
+        const cur = stack.pop();
+        group.push(icons[cur]);
+        const acx = icons[cur].x + icons[cur].w * 0.5;
+        const acy = icons[cur].y + icons[cur].h * 0.5;
+        for (let j = 0; j < n; j++) {
+          if (seen[j]) continue;
+          const bcx = icons[j].x + icons[j].w * 0.5;
+          const bcy = icons[j].y + icons[j].h * 0.5;
+          if (Math.hypot(acx - bcx, acy - bcy) <= mergeDist) {
+            seen[j] = true;
+            stack.push(j);
+          }
+        }
+      }
+      out.push(group);
+    }
+    return out;
+  }
+
+  function drawPine(ctx, x, y, h, tone) {
+    // Trunk first so tiers overlap cleanly down to ground.
+    ctx.fillStyle = tone.twig;
+    ctx.fillRect(x - h * 0.04, y - h * 0.14, h * 0.08, h * 0.16);
+
+    const tiers = 4;
+    for (let t = tiers - 1; t >= 0; t--) {
+      const top = y - h * (0.44 + (tiers - 1 - t) * 0.19);
+      const bot = y - h * (0.10 + (tiers - 1 - t) * 0.17);
+      const halfW = h * (0.15 + t * 0.052);
+
+      ctx.fillStyle = tone.pine;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x - halfW, bot);
+      ctx.lineTo(x + halfW, bot);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft snow cap clinging to the upper half of each spruce tier.
+      ctx.fillStyle = tone.pineSnow;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x - halfW * 0.62, lerp(top, bot, 0.52));
+      ctx.quadraticCurveTo(x - halfW * 0.2, lerp(top, bot, 0.36), x, lerp(top, bot, 0.48));
+      ctx.quadraticCurveTo(x + halfW * 0.2, lerp(top, bot, 0.36), x + halfW * 0.62, lerp(top, bot, 0.52));
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  function drawSnowBall(ctx, cx, cy, rx, ry, tone) {
+    const g = ctx.createRadialGradient(cx - rx * 0.28, cy - ry * 0.3, rx * 0.08, cx, cy, Math.max(rx, ry) * 1.15);
+    g.addColorStop(0, tone.snowmanHi);
+    g.addColorStop(0.62, tone.snowmanMid);
+    g.addColorStop(1, tone.snowmanLow);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw a cute handcrafted snowman perched beneath a single icon OR guarding a snowbank cluster.
+  function drawSnowman(ctx, cx, baseY, scale, scarfColor, tone, hasIconAbove) {
+    ctx.save();
+    ctx.translate(cx, baseY);
+
+    const bRx = 26 * scale, bRy = 22 * scale;
+    const hR = 16 * scale;
+    const bodyY = -bRy * 0.85;
+    const headY = bodyY - bRy * 0.78 - hR * 0.62;
+
+    // Ground cast shadow.
+    ctx.fillStyle = 'rgba(8,18,36,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(4 * scale, 2 * scale, bRx * 1.25, 8 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Little twig arms reaching slightly sideways.
+    ctx.strokeStyle = tone.twig;
+    ctx.lineWidth = Math.max(1.6, 2.2 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    // Left arm
+    ctx.moveTo(-bRx * 0.84, bodyY - bRy * 0.15);
+    ctx.lineTo(-bRx * 1.48, bodyY - bRy * 0.65);
+    ctx.moveTo(-bRx * 1.28, bodyY - bRy * 0.48);
+    ctx.lineTo(-bRx * 1.42, bodyY - bRy * 0.82);
+    // Right arm
+    ctx.moveTo(bRx * 0.84, bodyY - bRy * 0.15);
+    ctx.lineTo(bRx * 1.48, bodyY - bRy * 0.65);
+    ctx.moveTo(bRx * 1.28, bodyY - bRy * 0.48);
+    ctx.lineTo(bRx * 1.42, bodyY - bRy * 0.82);
+    ctx.stroke();
+
+    // Bottom body snowball.
+    drawSnowBall(ctx, 0, bodyY, bRx, bRy, tone);
+
+    // Three tiny coal buttons down the tummy.
+    ctx.fillStyle = tone.coal;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.arc(0, bodyY - 8 * scale + i * 7.5 * scale, 2.1 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cozy knit scarf wrapping neck + small trailing end.
+    const neckY = headY + hR * 0.78;
+    ctx.fillStyle = scarfColor;
+    ctx.beginPath();
+    ctx.roundRect(-hR * 0.92, neckY - 3.5 * scale, hR * 1.84, 7.5 * scale, 3.8 * scale);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(hR * 0.25, neckY + 1.5 * scale, 6.8 * scale, 16 * scale, 3 * scale);
+    ctx.fill();
+    // Subtle scarf stripe.
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
+    ctx.fillRect(-hR * 0.85, neckY - 0.8 * scale, hR * 1.7, 1.5 * scale);
+
+    // Head snowball.
+    drawSnowBall(ctx, 0, headY, hR, hR * 0.95, tone);
+
+    // Coal eyes.
+    ctx.fillStyle = tone.coal;
+    ctx.beginPath();
+    ctx.arc(-5.5 * scale, headY - 3.2 * scale, 2.0 * scale, 0, Math.PI * 2);
+    ctx.arc(5.5 * scale, headY - 3.2 * scale, 2.0 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny carrot nose.
+    ctx.fillStyle = tone.carrot;
+    ctx.beginPath();
+    ctx.moveTo(0, headY - 1.2 * scale);
+    ctx.lineTo(10.5 * scale, headY + 1.8 * scale);
+    ctx.lineTo(0, headY + 3.4 * scale);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gentle smiling pebble mouth.
+    ctx.fillStyle = tone.coal;
+    for (let i = -2; i <= 2; i++) {
+      const mx = i * 3.1 * scale;
+      const my = headY + 6.5 * scale - Math.abs(i) * 0.9 * scale;
+      ctx.beginPath();
+      ctx.arc(mx, my, 1.15 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Little cozy beanie / earmuff rim if standing on its own without an icon directly overlapping hat.
+    if (!hasIconAbove) {
+      ctx.fillStyle = scarfColor;
+      ctx.beginPath();
+      ctx.arc(0, headY - hR * 0.42, hR * 0.82, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(-hR * 0.88, headY - hR * 0.56, hR * 1.76, 5.2 * scale, 2.6 * scale);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, headY - hR * 1.26, 4.2 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function renderSnowClusterLayer(ctx, w, h, icons, P, seed, tone) {
+    if (!icons.length || !fieldGrid) return;
+    const mergeDist = Math.max(125, P.sigma * 2.05);
+    const clusters = findClusters(icons, mergeDist);
+    sparkles = [];
+
+    // 1) Draw ONE unified organic fluffy snowbank layer for ALL icons (clustered AND isolated single icons!)
+    // so both sides share the exact same realistic powdery snow look — zero glassy boxes!
+    const bankMask = document.createElement('canvas');
+    bankMask.width = fieldW;
+    bankMask.height = fieldH;
+    const bctx = bankMask.getContext('2d');
+    const img = bctx.createImageData(fieldW, fieldH);
+    const data = img.data;
+
+    const shadMask = document.createElement('canvas');
+    shadMask.width = fieldW;
+    shadMask.height = fieldH;
+    const sctx = shadMask.getContext('2d');
+    const simg = sctx.createImageData(fieldW, fieldH);
+    const sdata = simg.data;
+
+    const [sr, sg, sb] = tone.snowBase;
+    for (let gy = 0; gy < fieldH; gy++) {
+      for (let gx = 0; gx < fieldW; gx++) {
+        const i = gy * fieldW + gx;
+        const v = fieldGrid[i];
+        if (v < 0.62) continue;
+        const idx = i * 4;
+
+        if (v >= 0.64) {
+          const sa = v >= 0.90 ? 116 : Math.round(((v - 0.64) / 0.26) * 116);
+          sdata[idx] = 8; sdata[idx + 1] = 20; sdata[idx + 2] = 40; sdata[idx + 3] = sa;
+        }
+        if (v >= 0.76) {
+          const a = v >= 0.94 ? 236 : Math.round(((v - 0.76) / 0.18) * 236);
+          // Powdery sculpted snow shading tuned so single icon puffs shine as brightly as big snowbanks!
+          const grain = (hash2(gx, gy, seed + 211) - 0.5) * 12;
+          const crest = clamp((v - 0.76) * 2.2, 0, 1);
+          const rimLift = (v >= 0.78 && v <= 0.90) ? 16 : 0;
+          data[idx] = clamp(Math.round(lerp(sr - 44, sr + 10, crest) + rimLift + grain), 0, 255);
+          data[idx + 1] = clamp(Math.round(lerp(sg - 34, sg + 10, crest) + rimLift + grain), 0, 255);
+          data[idx + 2] = clamp(Math.round(lerp(sb - 18, sb + 8, crest) + rimLift * 0.8 + grain * 0.7), 0, 255);
+          data[idx + 3] = a;
+        }
+      }
+    }
+    bctx.putImageData(img, 0, 0);
+    sctx.putImageData(simg, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    // Soft ambient shadow slightly down-right gives each snow drift floating 3D volume.
+    ctx.drawImage(shadMask, 5, 9, fieldW * fieldCell, fieldH * fieldCell);
+    ctx.drawImage(bankMask, 0, 0, fieldW * fieldCell, fieldH * fieldCell);
+
+    // Subtle soft powdery highlight & readability shade beneath every icon (consistent across both clusters & singles!).
+    for (let i = 0; i < icons.length; i++) {
+      const ic = icons[i];
+      const cx = ic.x + ic.w * 0.5;
+      const ly = ic.y + ic.h * 0.78;
+      const r = 36;
+      const lg = ctx.createRadialGradient(cx, ly, 4, cx, ly, r);
+      lg.addColorStop(0, 'rgba(14,28,50,0.22)');
+      lg.addColorStop(1, 'rgba(14,28,50,0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(cx, ly, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2) Add cute snowman buddies standing proudly beside multi-icon snowbank ridges!
+    const multiGroups = clusters.filter(g => g.length >= 2);
+    for (let ci = 0; ci < multiGroups.length; ci++) {
+      const group = multiGroups[ci];
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      for (const ic of group) {
+        if (ic.x < minX) minX = ic.x;
+        if (ic.x + ic.w > maxX) maxX = ic.x + ic.w;
+        if (ic.y < minY) minY = ic.y;
+        if (ic.y + ic.h > maxY) maxY = ic.y + ic.h;
+      }
+      const scarf = tone.scarves[(ci + seed) % tone.scarves.length];
+      const placeRight = maxX < w * 0.65;
+      const sx = clamp(placeRight ? maxX + 30 : minX - 30, 42, w - 42);
+      const sy = clamp(lerp(minY, maxY, 0.32) + 50, 110, h - 56);
+      drawSnowman(ctx, sx, sy, 0.96, scarf, tone, false);
+      sparkles.push({ x: sx, y: sy - 50, phase: ci * 1.9 });
+
+      if (group.length >= 6) {
+        const sy2 = clamp(lerp(minY, maxY, 0.78) + 40, 110, h - 56);
+        const scarf2 = tone.scarves[(ci + seed + 2) % tone.scarves.length];
+        drawSnowman(ctx, sx + (placeRight ? 6 : -6), sy2, 0.80, scarf2, tone, false);
+        sparkles.push({ x: sx, y: sy2 - 42, phase: ci * 2.7 + 1.2 });
+      }
+    }
+
+    // 3) Every isolated single icon sits on its matching organic snow puff with a cute snowman perched beside it
+    // (automatically placed on the left side when the icon is near the right edge so it never clips off-screen!).
+    const singleGroups = clusters.filter(g => g.length === 1);
+    for (let i = 0; i < singleGroups.length; i++) {
+      const ic = singleGroups[i][0];
+      const scarf = tone.scarves[(i + seed + 1) % tone.scarves.length];
+      const cx = ic.x + ic.w * 0.5;
+      const cy = ic.y + ic.h * 0.5;
+      const edgeOffset = Math.max(ic.w * 0.58, P.sigma * 0.54) + 16;
+      const putLeft = cx + edgeOffset + 34 > w;
+      const sx = clamp(putLeft ? cx - edgeOffset : cx + edgeOffset, 38, w - 38);
+      const sy = clamp(cy + ic.h * 0.44, 88, h - 42);
+      drawSnowman(ctx, sx, sy, 0.74, scarf, tone, false);
+      sparkles.push({ x: ic.x + ic.w * 0.28, y: ic.y + 6, phase: i * 1.3 + 0.5 });
+    }
+  }
+
+  function drawStatic(ctx, w, h, s, icons, P, seed) {
+    const tone = TONES[clamp(Math.round(P.tone), 0, TONES.length - 1)];
+
+    // Crisp winter sky gradient.
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, tone.sky[0]);
+    g.addColorStop(0.55, tone.sky[1]);
+    g.addColorStop(1, tone.sky[2]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle starry sky in twilight/dusk modes.
+    if (Math.round(P.tone) !== 0) {
+      const rng = mulberry32(seed ^ 0x33a);
+      for (let i = 0; i < 85; i++) {
+        ctx.fillStyle = tone.star + lerp(0.28, 0.82, rng()).toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.arc(rng() * w, rng() * h * 0.62, lerp(0.6, 1.5, rng()), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Soft glowing winter moon.
+    const rng = mulberry32(seed ^ 0x61b);
+    const mx = w * lerp(0.70, 0.84, rng());
+    const my = h * lerp(0.14, 0.24, rng());
+    const mr = Math.min(w, h) * 0.036;
+    const mg = ctx.createRadialGradient(mx, my, mr * 0.3, mx, my, mr * 5.2);
+    mg.addColorStop(0, 'rgba(235,245,255,0.40)');
+    mg.addColorStop(0.4, 'rgba(185,216,245,0.12)');
+    mg.addColorStop(1, 'rgba(185,216,245,0)');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr * 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = tone.moon;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rolling layered winter snowfield hills.
+    const drawHill = (baseY, amp, freq, color, phase) => {
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w; x += Math.max(16, w / 60)) {
+        const u = x / w;
+        const y = h * baseY - Math.sin(u * Math.PI * freq + phase) * h * amp
+          - Math.cos(u * Math.PI * (freq * 2.1) + phase * 1.4) * h * (amp * 0.32);
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
+    drawHill(0.68, 0.055, 1.9, tone.hillA, 0.6);
+    drawHill(0.79, 0.048, 2.3, tone.hillB, 2.1);
+    drawHill(0.90, 0.038, 2.8, tone.hillC, 4.2);
+
+    // Snow-laden pine trees along the horizon & edges for rich depth.
+    const pines = [
+      [0.06, 0.94, 0.14], [0.11, 0.95, 0.11], [0.16, 0.96, 0.09],
+      [0.84, 0.95, 0.10], [0.89, 0.94, 0.15], [0.95, 0.96, 0.12],
+      [0.29, 0.80, 0.07], [0.33, 0.81, 0.055],
+      [0.64, 0.81, 0.065], [0.68, 0.80, 0.08]
+    ];
+    for (const [fx, fy, fh] of pines) {
+      drawPine(ctx, w * fx, h * fy, h * fh, tone);
+    }
+
+    // Build icon metaball field & paint snowbanks + cute snowmen!
+    buildField(w, h, icons, P.sigma, seed);
+    renderSnowClusterLayer(ctx, w, h, icons, P, seed, tone);
+  }
+
+  // Draw a cute bundled-up kid playing on the snowy hill (facing = 1 right, -1 left).
+  function drawKid(ctx, x, y, facing, coat, hat, scarf, throwPhase, hitReact, tone) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(facing, 1);
+
+    // Subtle ground shadow under boots.
+    ctx.fillStyle = 'rgba(8,18,36,0.34)';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 16, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gentle body bounce & duck/lean animation.
+    const windup = throwPhase < 0.45 ? -throwPhase / 0.45 : Math.max(0, 1 - (throwPhase - 0.45) / 0.25) * 1.4 - 0.4;
+    const bounce = Math.abs(Math.sin(throwPhase * Math.PI * 2)) * 2.2;
+    const lean = windup * -0.18 + hitReact * -0.22;
+
+    // Warm winter boots & legs.
+    ctx.fillStyle = '#2b2422';
+    ctx.beginPath();
+    ctx.roundRect(-8, -11, 6.5, 11, 2.5);
+    ctx.roundRect(2, -11, 6.5, 11, 2.5);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(0, -10 - bounce);
+    ctx.rotate(lean);
+
+    // Fluttering scarf tail.
+    ctx.fillStyle = scarf;
+    ctx.beginPath();
+    ctx.moveTo(-4, -17);
+    ctx.quadraticCurveTo(-16, -15 + windup * 6, -21, -8 + hitReact * 5);
+    ctx.lineTo(-17, -4 + hitReact * 5);
+    ctx.quadraticCurveTo(-11, -11 + windup * 4, -2, -13);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cozy puffer winter jacket torso.
+    ctx.fillStyle = coat;
+    ctx.beginPath();
+    ctx.roundRect(-10, -20, 20, 21, 7);
+    ctx.fill();
+    // Subtle white fur hem along bottom of jacket.
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.beginPath();
+    ctx.roundRect(-10.5, -2, 21, 4, 2);
+    ctx.fill();
+
+    // Neck scarf wrap.
+    ctx.fillStyle = scarf;
+    ctx.beginPath();
+    ctx.roundRect(-9, -22, 18, 6, 3);
+    ctx.fill();
+
+    // Head with rosy winter cheek.
+    ctx.fillStyle = '#f5d2be';
+    ctx.beginPath();
+    ctx.arc(1, -29, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(235,112,112,0.38)';
+    ctx.beginPath();
+    ctx.arc(4.5, -27.5, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    // Tiny eye.
+    ctx.fillStyle = '#1f242c';
+    ctx.beginPath();
+    ctx.arc(4.8, -30.5, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cozy knit beanie with fluffy white pom-pom.
+    ctx.fillStyle = hat;
+    ctx.beginPath();
+    ctx.arc(0, -31.5, 9, Math.PI * 0.98, Math.PI * 0.02);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(-9.2, -33.5, 18.4, 4.2, 2.1);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-2, -41.5, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Throwing arm + mitten.
+    const armAng = throwPhase < 0.45
+      ? lerp(-0.2, -2.15, throwPhase / 0.45)
+      : throwPhase < 0.65
+        ? lerp(-2.15, 0.35, (throwPhase - 0.45) / 0.20)
+        : lerp(0.35, -0.2, (throwPhase - 0.65) / 0.35);
+    ctx.save();
+    ctx.translate(2, -16);
+    ctx.rotate(armAng);
+    ctx.strokeStyle = coat;
+    ctx.lineWidth = 5.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(13, 0);
+    ctx.stroke();
+    ctx.fillStyle = scarf;
+    ctx.beginPath();
+    ctx.arc(14.5, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    // Hold snowball in mitten during windup!
+    if (throwPhase < 0.47) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(17.5, -2.5, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawSnowballFight(ctx, w, h, t, tone) {
+    const k1x = w * 0.41;
+    const k2x = w * 0.59;
+    const groundY = h * 0.875;
+
+    // 4.2s full volley cycle: Kid 1 throws (0..0.5), Kid 2 throws back (0.5..1.0).
+    const cycle = (t * 0.24) % 1;
+    const t1 = cycle < 0.5 ? (cycle / 0.5) : 0.92;
+    const t2 = cycle >= 0.5 ? ((cycle - 0.5) / 0.5) : 0.92;
+
+    // Slight duck/giggle reaction when a snowball lands near each kid.
+    const hit2 = (cycle > 0.44 && cycle < 0.56) ? Math.sin(((cycle - 0.44) / 0.12) * Math.PI) : 0;
+    const hit1 = (cycle > 0.94 || cycle < 0.06)
+      ? Math.sin((((cycle > 0.94 ? cycle - 0.94 : cycle + 0.06) / 0.12)) * Math.PI)
+      : 0;
+
+    drawKid(ctx, k1x, groundY + 2, 1, '#d94d54', '#c93a44', '#f5c249', cycle < 0.5 ? t1 : 0.95, hit1, tone);
+    drawKid(ctx, k2x, groundY - 2, -1, '#2f82b8', '#226596', '#eb6f62', cycle >= 0.5 ? t2 : 0.95, hit2, tone);
+
+    // Flying snowball in parabolic arc!
+    const emitBall = (fromX, toX, prog) => {
+      const x = lerp(fromX, toX, prog);
+      const y = groundY - 34 - Math.sin(prog * Math.PI) * Math.min(72, h * 0.085);
+      // Soft motion trail speckles.
+      for (let s = 1; s <= 3; s++) {
+        const tp = Math.max(0, prog - s * 0.045);
+        const tx = lerp(fromX, toX, tp);
+        const ty = groundY - 34 - Math.sin(tp * Math.PI) * Math.min(72, h * 0.085);
+        ctx.fillStyle = `rgba(255,255,255,${(0.32 - s * 0.08).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 3.2 - s * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const drawPuff = (px, py, age) => {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        const d = age * 22;
+        ctx.fillStyle = `rgba(255,255,255,${((1 - age) * 0.85).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(px + Math.cos(a) * d, py + Math.sin(a) * d * 0.8, 3.2 * (1 - age * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    if (cycle >= 0.22 && cycle <= 0.45) {
+      emitBall(k1x + 14, k2x - 10, (cycle - 0.22) / 0.23);
+    } else if (cycle > 0.45 && cycle <= 0.56) {
+      drawPuff(k2x - 4, groundY - 32, (cycle - 0.45) / 0.11);
+    }
+    if (cycle >= 0.72 && cycle <= 0.95) {
+      emitBall(k2x - 14, k1x + 10, (cycle - 0.72) / 0.23);
+    } else if (cycle > 0.95 || cycle <= 0.06) {
+      const age = (cycle > 0.95 ? cycle - 0.95 : cycle + 0.05) / 0.11;
+      drawPuff(k1x + 4, groundY - 32, age);
+    }
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    const tone = TONES[clamp(Math.round(P.tone), 0, TONES.length - 1)];
+    ensureFlakes(w, h, seed, P.snowRate);
+    const wind = P.wind * 0.045;
+
+    // Two playful kids having a gentle snowball fight on the open winter hill!
+    drawSnowballFight(ctx, w, h, t, tone);
+
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      const y = ((f.y + t * f.speed) % 1.06 - 0.03) * h;
+      const xRaw = f.x + t * wind * (0.4 + f.r * 0.16) + Math.sin(t * f.swayFreq + f.phase) * f.swayAmp;
+      const x = (((xRaw % 1.08) + 1.08) % 1.08 - 0.04) * w;
+
+      ctx.fillStyle = tone.flake + f.alpha.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(x, y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Soft twinkling frost glints near snowmen and snow cushions.
+    for (let i = 0; i < sparkles.length; i++) {
+      const sp = sparkles[i];
+      const pulse = Math.max(0, Math.sin(t * 2.2 + sp.phase));
+      if (pulse < 0.72) continue;
+      const a = ((pulse - 0.72) / 0.28) * 0.8;
+      ctx.fillStyle = tone.flake + a.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  DesklandKit.start({
+    bg: '#13243b',
+    morphMs: 280,
+    defaults: { sigma: 82, snowRate: 0.72, wind: 0.55, tone: 1 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deskland · Zen Garden</title>
+</head>
+<body>
+<canvas id="art"></canvas>
+<script src="deskland-theme-kit.js"></script>
+<script>
+'use strict';
+(function () {
+  const { mulberry32, clamp, lerp } = DesklandKit;
+  const SANDS = [
+    { base: [228, 218, 200], light: 22, shade: 26, moss: '#6f8554', stone: '#6d6962', leaf: '#c9883a' },
+    { base: [232, 232, 229], light: 18, shade: 24, moss: '#738b67', stone: '#767a7e', leaf: '#b87058' },
+    { base: [199, 193, 181], light: 20, shade: 28, moss: '#5d7349', stone: '#57534e', leaf: '#cf9e42' }
+  ];
+
+  let grainCanvas = null;
+  let leaves = [];
+  let leafSeed = -1;
+
+  function ensureGrain(seed) {
+    if (grainCanvas) return grainCanvas;
+    grainCanvas = document.createElement('canvas');
+    grainCanvas.width = 160;
+    grainCanvas.height = 160;
+    const gctx = grainCanvas.getContext('2d');
+    const img = gctx.createImageData(160, 160);
+    const rng = mulberry32(seed ^ 0x43f);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = rng() > 0.5 ? 255 : 40;
+      img.data[i] = v;
+      img.data[i + 1] = v;
+      img.data[i + 2] = v - 10;
+      img.data[i + 3] = Math.floor(rng() * 16);
+    }
+    gctx.putImageData(img, 0, 0);
+    return grainCanvas;
+  }
+
+  function ensureLeaves(seed) {
+    if (leafSeed === seed && leaves.length) return;
+    leafSeed = seed;
+    const rng = mulberry32(seed ^ 0x771);
+    leaves = [];
+    for (let i = 0; i < 18; i++) {
+      leaves.push({
+        x: rng(),
+        y: rng(),
+        speedX: lerp(0.015, 0.04, rng()),
+        speedY: lerp(0.01, 0.025, rng()),
+        rot: rng() * Math.PI * 2,
+        rotSpd: lerp(-0.9, 0.9, rng()),
+        size: lerp(4, 8, rng()),
+        phase: rng() * Math.PI * 2
+      });
+    }
+  }
+
+  function drawStatic(ctx, w, h, s, icons, P, seed) {
+    const sand = SANDS[clamp(Math.round(P.sandTone), 0, SANDS.length - 1)];
+    const spacing = Math.max(8, P.rakeSpacing);
+    const depth = clamp(P.shadow, 0.2, 1);
+    const margin = Math.max(24, P.sigma * 0.65);
+
+    // Render raked sand heightfield at reduced logical resolution for ultra-fast iGPU performance.
+    const scale = 0.5;
+    const gw = Math.max(64, Math.round(w * scale));
+    const gh = Math.max(64, Math.round(h * scale));
+    const off = document.createElement('canvas');
+    off.width = gw;
+    off.height = gh;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(gw, gh);
+    const data = img.data;
+
+    const kFreq = (Math.PI * 2) / spacing;
+    const hasIcons = icons.length > 0;
+    const iconData = icons.map(ic => ({
+      cx: ic.x + ic.w * 0.5,
+      cy: ic.y + ic.h * 0.5,
+      hw: Math.max(18, ic.w * 0.34),
+      hh: Math.max(18, ic.h * 0.34)
+    }));
+
+    const baseR = sand.base[0], baseG = sand.base[1], baseB = sand.base[2];
+    const lightAmt = sand.light * depth;
+    const shadeAmt = sand.shade * depth;
+
+    for (let y = 0; y < gh; y++) {
+      const py = y / scale;
+      for (let x = 0; x < gw; x++) {
+        const px = x / scale;
+        const baseWave = Math.sin((py + Math.sin(px * 0.008) * 12) * kFreq);
+        let groove = baseWave;
+
+        if (hasIcons) {
+          let minD = 1e6;
+          // Smooth-minimum (log-sum-exp-like polynomial) around nearby icon boulders.
+          let sum = 0;
+          const kSmooth = Math.max(26, margin * 0.65);
+          for (let i = 0; i < iconData.length; i++) {
+            const ic = iconData[i];
+            const dx = Math.max(0, Math.abs(px - ic.cx) - ic.hw);
+            const dy = Math.max(0, Math.abs(py - ic.cy) - ic.hh);
+            const d = Math.hypot(dx, dy);
+            if (d < minD) minD = d;
+            if (d < margin * 2.2) {
+              sum += Math.exp(-d / kSmooth);
+            }
+          }
+          if (minD < margin * 2.8) {
+            const blend = clamp(1 - (minD - margin * 0.55) / (margin * 2.25), 0, 1);
+            const smoothBlend = blend * blend * (3 - 2 * blend);
+            const concentric = Math.sin((minD + (sum > 0 ? Math.log(Math.max(1, sum)) * -6 : 0)) * kFreq);
+            groove = lerp(baseWave, concentric, smoothBlend);
+          } else {
+            groove = Math.sin((py + Math.sin(px * 0.008) * 12) * kFreq);
+          }
+        } else {
+          groove = Math.sin((py + Math.sin(px * 0.008) * 14) * kFreq);
+        }
+
+        // Asymmetric directional lighting across sand ridges.
+        const delta = groove >= 0 ? groove * lightAmt : groove * shadeAmt;
+        // Gentle vignette for warm museum stillness.
+        const vx = (px / w - 0.5) * 2;
+        const vy = (py / h - 0.5) * 2;
+        const vig = (vx * vx + vy * vy) * 9;
+
+        const idx = (y * gw + x) * 4;
+        data[idx] = clamp(baseR + delta - vig, 0, 255);
+        data[idx + 1] = clamp(baseG + delta - vig, 0, 255);
+        data[idx + 2] = clamp(baseB + delta - vig * 1.1, 0, 255);
+        data[idx + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, w, h);
+
+    // Subtle limestone grain overlay.
+    const pat = ctx.createPattern(ensureGrain(seed), 'repeat');
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Subtle moss & tiny pebble accents nestled next to icon boulders.
+    if (icons.length) {
+      const rng = mulberry32(seed ^ 0x91e);
+      for (let i = 0; i < icons.length; i++) {
+        const ic = icons[i];
+        const cx = ic.x + ic.w * 0.5;
+        const cy = ic.y + ic.h * 0.5;
+        if (i % 2 === 0) {
+          const mx = cx + (rng() - 0.5) * ic.w * 0.9;
+          const my = cy + ic.h * 0.42;
+          ctx.fillStyle = sand.moss;
+          ctx.globalAlpha = 0.24;
+          ctx.beginPath();
+          ctx.ellipse(mx, my, 18 + rng() * 14, 10 + rng() * 8, rng() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 0.36;
+        ctx.fillStyle = sand.stone;
+        const rx = cx + (i % 2 === 0 ? -1 : 1) * (ic.w * 0.48);
+        const ry = cy + ic.h * 0.36;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, 7, 5, rng() * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawDynamic(ctx, w, h, s, icons, P, t, dt, seed) {
+    const sand = SANDS[clamp(Math.round(P.sandTone), 0, SANDS.length - 1)];
+    const count = Math.round(clamp(P.petals, 0, 1) * 18);
+    if (count <= 0) return;
+
+    ensureLeaves(seed);
+    for (let i = 0; i < count; i++) {
+      const l = leaves[i];
+      const x = (((l.x + t * l.speedX) % 1.1) - 0.05) * w;
+      const y = (((l.y + t * l.speedY + Math.sin(t * 0.9 + l.phase) * 0.02) % 1.1) - 0.05) * h;
+      const rot = l.rot + t * l.rotSpd;
+
+      // Soft drop shadow on raked sand.
+      ctx.save();
+      ctx.translate(x + 8, y + 10);
+      ctx.rotate(rot);
+      ctx.fillStyle = 'rgba(70,58,42,0.14)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, l.size * 1.1, l.size * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Golden leaf floating lazily across the garden.
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = sand.leaf;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, l.size, l.size * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  DesklandKit.start({
+    bg: '#e4dac8',
+    defaults: { sigma: 86, rakeSpacing: 14, shadow: 0.72, petals: 0.35, sandTone: 0 },
+    rebuildOnMorph: false,
+    drawStatic,
+    drawDynamic
+  });
+})();
+</script>
+<script src="share.js"></script>
+</body>
+</html>
