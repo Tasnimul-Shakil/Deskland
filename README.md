@@ -1,48 +1,39 @@
-# Deskland Preview
+# IconScape
 
-**Adaptive Windows wallpaper that makes your desktop icons part of the scenery.**
+**Adaptive Windows live wallpapers that make your desktop icons part of the scenery.**
 
-Deskland turns the space around your icons into a living landscape. Move, add or remove an icon and the beach, meadow, clouds and shadows quietly reshape around it — in real time, without AI, an account or an API key.
+IconScape reshapes living landscapes around the real positions of your desktop icons in real time — floating mossy spheres, rainy kochuripana ponds, drifting clouds, snowfall with snowmen, cosmic black holes, raked zen sand gardens, and more. No accounts, no login, no telemetry, and no API keys.
 
-This is the **free, open-source Preview**, not a time-limited trial. It includes the complete **Beach** and **Meadow** themes, the Windows host, settings and sharing tools.
+**English** · [বাংলা (Bangla)](#বাংলা-বিবরণ) · [Features](#features) · [Build from source](#build-from-source)
 
-**English** · [简体中文](#中文说明) · [Features](#features) · [Build from source](#build-from-source)
+## Included Free Themes (10 ready)
 
-![Meadow — included in Deskland Preview](docs/images/meadow.webp)
+1. **Beach** (`flat.html`) — Adaptive coastline, turquoise waves, kayaks, seabirds, and coconut palms.
+2. **Meadow** (`meadow.html`) — Painted green grass with drifting clouds, shadows, a kite-flying boy, and a little black cat.
+3. **Floating Moss Range** (`dadah-range.html`) — Hand-painted anime sky & alpine lake where grouped icons merge onto giant floating mossy vine spheres, a wooden-glider duo hovers in the sky, and a fluffy Brushbug hops across the foreground grass.
+4. **Anime Tree Swing** (`tree-swing.html`) — Seamless 1080p H.264 anime tree swing video with top-center sunlit clouds, a left-side icon cloud bank, and individual floating clouds for extra icons.
+5. **Aurora Night** (`aurora.html`) — Starry polar sky with twinkling stars and flowing aurora ribbons curving gently around icons.
+6. **Rain Ripples** (`rain-ripples.html`) — Calm monsoon pond with light rain streaks, open-water splash ripples, and dynamic merging/splitting floating water hyacinth (*kochuripana*) mats with violet blooms.
+7. **Winter Snowfall** (`winter-snowfall.html`) — Starry winter night with snow-capped pines, unified fluffy snow drifts & snowmen around icons, and two kids having a snowball fight.
+8. **Cosmic Black Hole** (`deep-space.html`) — Supermassive black hole pulling craggy volcanic asteroids inward, icon rocks trembling under gravity, and an escaping sci-fi starfighter.
+9. **Zen Garden** (`zen-garden.html`) — Warm minimalist raked sand garden curving around desktop icons like stones, with moss, pebbles, and drifting leaves.
+10. **Misty Peaks** (`misty-peaks.html`) — Layered mountain silhouettes with drifting valley mist, glowing cushions behind icons, and gliding birds.
 
-![Beach — included in Deskland Preview](docs/images/beach.webp)
-
-![Maldives — locked-theme preview](docs/images/maldives.webp)
-
-Meadow and Beach are included in Preview. Maldives is shown as a locked-theme preview.
-
-## Included themes
-
-| Beach | Meadow |
-| --- | --- |
-| ![Beach theme](prototype/thumbs/beach.webp) | ![Meadow theme](prototype/thumbs/meadow.webp) |
-| Turquoise waves, kayaks, seabirds and coconut palms. | Drifting clouds and shadows, a boy flying a kite and a little black cat. |
-
-The theme browser also shows 11 locked themes as a preview of the full Wallpaper edition. **Only names, descriptions and thumbnails are included for those themes — not their page code, parameters or implementation.**
+Eleven additional locked preview cards remain visible in the gallery as offline metadata/thumbnails only (no implementation code is included).
 
 ## Features
 
-- **Adaptive scenery:** uses the real positions of desktop icons and transitions smoothly when they move.
-- **Two complete themes:** every setting for Beach and Meadow is included and saved between sessions.
-- **Made for the desktop:** tray controls, startup on sign-in and automatic pause when a window is maximized or full-screen.
-- **Private sharing:** image and animation exports use sample icons and color blocks, never a screenshot of your desktop or real file names.
-- **Independent installation:** Preview uses its own install directory, settings, startup entry and instance identity, so it can coexist with other Deskland builds.
-- **English and Simplified Chinese:** no sign-in, purchase restoration, update service or store API is included.
+- **Real-time icon adaptation:** Tracks the real positions of Windows desktop icons and smoothly reshapes scenery when icons move.
+- **English & বাংলা (Bangla):** Switch interface language live in Settings (English / বাংলা) with system-default detection.
+- **Desktop friendly:** System tray controls, optional startup with Windows, auto-pause when another window is maximized or full-screen, and 30fps target on integrated graphics.
+- **Privacy-preserving sharing:** Image and video exports replace real icons and file names with sample icons and color blocks.
+- **100% Offline & Private:** No login, no purchase checks, no update servers, and no external website links.
 
 ## Requirements
 
-- Windows 10 or Windows 11, 64-bit.
+- Windows 10 or Windows 11 (64-bit).
 - Microsoft Edge WebView2 Runtime.
-- PowerShell and the .NET Framework C# compiler included with Windows; no .NET SDK installation is required.
-- An internet connection for the first build, which downloads the WebView2 development library.
-- Node.js only if you want to run the browser preview.
-
-Currently, Deskland renders on the **primary monitor** and targets 30 fps on integrated graphics.
+- PowerShell and the .NET Framework C# compiler built into Windows (no .NET SDK required).
 
 ## Build from source
 
@@ -50,172 +41,69 @@ Open PowerShell in the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File host\build.ps1
-host\bin\Deskland.exe
+host\bin\IconScape.exe
 ```
 
-Keep `host/` and `prototype/` together. Build output is written to `host/bin/`.
-
-Run the program again or double-click its tray icon to open Settings. To exit and restore the original Windows wallpaper, use the tray menu or run:
+To exit and restore your original Windows wallpaper:
 
 ```powershell
-host\bin\Deskland.exe --exit
+host\bin\IconScape.exe --exit
 ```
 
-Preview settings and logs are stored separately in `%LOCALAPPDATA%\DesklandPreview`.
+Settings and logs are stored locally in `%LOCALAPPDATA%\IconScape`.
 
-## Browser preview
-
-```powershell
-node prototype\serve.mjs
-```
-
-Open **http://localhost:5178/settings.html**. The browser uses sample icons; adaptation to real desktop icons requires the Windows host.
-
-## Windows installer
-
-Build the NSIS installer without installing global development tools:
+## Build Windows Installer
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 ```
 
-The first build downloads portable NSIS and Microsoft's WebView2 bootstrapper. Artifacts are written to `dist/` with SHA256 checksums and a matching source ZIP.
+Artifacts are written to `dist/` (`IconScape-<version>-win-x64-Setup.exe`, SHA-256 checksum, and file manifest). The installer runs per-user (`%LOCALAPPDATA%\Programs\IconScape`) and does not require administrator rights.
 
-The installer targets the current user's `Programs\Deskland Preview` directory and does not require administrator rights. If WebView2 is missing, its bootstrapper requires an internet connection. Uninstalling preserves user settings.
+## Browser Preview
 
-The installer is unsigned, so Windows SmartScreen may show a warning.
+```powershell
+node prototype\serve.mjs
+```
 
-## Project layout
+Open **http://localhost:5178/settings.html**.
 
-| Path | Contents |
-| --- | --- |
-| `host/` | Windows host, build scripts and application manifest |
-| `prototype/flat.html` | Beach theme |
-| `prototype/meadow.html` | Meadow theme |
-| `prototype/settings.html` | Settings interface |
-| `prototype/themes.json` | Full free-theme definitions and locked-theme display metadata |
-| `prototype/share.js` | Privacy-preserving image and animation sharing |
-| `prototype/assets/` | Images used by the included themes |
-| `tools/` | Installer build tooling |
+## License
 
-## Known limitations
-
-- Only the primary monitor is supported.
-- Windows Spotlight or a wallpaper slideshow can briefly flash when Windows changes the background image.
-- Preview does not include account sign-in, entitlement restoration, automatic updates or the other themes' implementation.
-
-## Credits and license
-
-Source code and included theme assets are released under [GPL-3.0](LICENSE). Third-party dependencies are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The Deskland name and icon are not licensed as trademarks; modified distributions should use their own name and icon. See [TRADEMARKS.md](TRADEMARKS.md).
-
-Issues and suggestions are welcome through GitHub Issues. This is an independent project, so immediate responses are not guaranteed.
+Source code is licensed under [GPL-3.0](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [TRADEMARKS.md](TRADEMARKS.md) for third-party notices and trademark guidance.
 
 ---
 
-## 中文说明
+## বাংলা বিবরণ
 
-[English](#deskland-preview) · **简体中文**
+**আপনার ডেস্কটপ আইকনগুলোকে জীবন্ত প্রকৃতির অংশ বানিয়ে ফেলুন।**
 
-**让桌面图标成为风景的一部分。**
+**IconScape** একটি হালকা ও সম্পূর্ণ অফলাইন Windows অ্যাডাপ্টিভ লাইভ ওয়ালপেপার অ্যাপ। আপনার ডেস্কটপের আইকন সরালে, যোগ করলে বা মুছে ফেললে চারপাশের মেঘ, সমুদ্রতট, কচুরিপানা পুকুর, তুষার, ব্ল্যাক হোল, বালির বাগান বা ভাসমান শ্যাওলা-বল স্বয়ংক্রিয়ভাবে আকার বদলে নেয়। কোনো লগইন, অ্যাকাউন্ট, পেমেন্ট চেক বা ইন্টারনেট ট্র্যাকিং নেই।
 
-Deskland 是一款 Windows 自适应动态壁纸。移动、添加或删除桌面图标时，海岸线、草地、云朵和阴影会实时围绕图标调整。全部在本地实时演算，不使用 AI，无需账号或 API Key。
+### অন্তর্ভুক্ত ফ্রি থিমসমূহ (১০টি কার্যকর থিম)
 
-本仓库是**免费的开源体验版，不是限时试用版**，包含完整的沙滩和草地主题、Windows 宿主、设置界面与分享工具。
+1. **Beach (সমুদ্র সৈকত)** — আইকনের চারপাশে বাঁকানো তীররেখা, ঢেউ, কায়াক, পাখি ও নারকেল গাছ।
+2. **Meadow (সবুজ ঘাসজমি)** — ঘাসের মাঠে ভাসমান মেঘ, ঘুড়ি ওড়ানো ছেলে ও ছোট্ট কালো বিড়াল।
+3. **Floating Moss Range (ভাসমান শ্যাওলা উপত্যকা)** — অ্যানিমে আকাশ ও হ্রদে ৪–৫টি আইকন মিলে বড় ভাসমান শ্যাওলা-বল, আকাশে উড়ন্ত দুইজন এবং ঘাসে দৌড়ে লাফিয়ে চলা সাদা পোষা প্রাণী।
+4. **Anime Tree Swing (অ্যানিমে গাছ ও দোলনা)** — ১০৮০পি H.264 অ্যানিমে গাছের দোলনা ভিডিও, উপরের মাঝখানে মেঘ ও আইকনের নিচে নরম মেঘ।
+5. **Aurora Night (মেরুজ্যোতির রাত)** — তারাভরা রাতের আকাশে প্রবাহিত মেরুজ্যোতি।
+6. **Rain Ripples (বৃষ্টির পুকুর ও কচুরিপানা)** — হালকা বৃষ্টি, খোলা পানির ঢেউ ও জুড়ে যাওয়া/আলাদা হওয়া কচুরিপানা ঝোপে বেগুনি ফুল।
+7. **Winter Snowfall (শীতের তুষারপাত)** — তারাভরা রাতে ফ্ল্যাফি তুষার, স্নোম্যান ও বাচ্চাদের স্নোবল খেলা।
+8. **Cosmic Black Hole (কসমিক ব্ল্যাক হোল)** — মাঝখানে বিশাল ব্ল্যাক হোল, কাঁপতে থাকা আসল পাথর ও পালিয়ে যাওয়া স্টারফাইটার।
+9. **Zen Garden (জেন বালি বাগান)** — আইকনকে পাথরের মতো ঘিরে ঢেউখেলানো বালির দাগ ও ঝরা পাতা।
+10. **Misty Peaks (পাহাড় ও কুয়াশা)** — স্তরে স্তরে সাজানো পাহাড়, চলমান কুয়াশা ও উড়ন্ত পাখি।
 
-[从源码运行](#build-from-source) · [许可](#credits-and-license)
+এছাড়াও গ্যালারিতে ১১টি লকড প্রিভিউ কার্ড কেবল নাম, বিবরণ ও থাম্বনেইলসহ রাখা আছে।
 
-### 包含的主题
-
-| 沙滩 | 草地 |
-| --- | --- |
-| ![沙滩主题](prototype/thumbs/beach.webp) | ![草地主题](prototype/thumbs/meadow.webp) |
-| 海浪、皮划艇、海鸟和椰子树。 | 漂浮的云与云影、放风筝的男孩和小黑猫。 |
-
-主题列表还展示另外 11 个锁定主题，帮助了解壁纸版内容。**这些锁定主题只有名称、简介和缩略图，不包含页面源码、参数或其他实现。**
-
-### 功能
-
-- **图标自适应：**读取真实桌面图标的位置，在移动、添加或删除时平滑调整场景。
-- **两个完整主题：**沙滩和草地的全部参数均可调整并自动保存。
-- **适合常驻桌面：**托盘控制、开机自动启动，前台窗口最大化或全屏时自动暂停。
-- **隐私分享：**图片和动画使用示例图标与名字色块，不截取桌面窗口或真实文件名。
-- **独立安装：**安装目录、用户数据、启动项和运行实例标识均独立，可与其他 Deskland 版本共存。
-- **简体中文和英文：**不包含登录、购买恢复、自动更新或商店接口。
-
-### 系统要求
-
-- Windows 10 / Windows 11，64 位。
-- Microsoft Edge WebView2 Runtime。
-- 使用 Windows 自带的 .NET Framework C# 编译器，无需安装 .NET SDK。
-- 第一次构建需要联网下载 WebView2 开发库。
-- 仅浏览器预览需要 Node.js。
-
-目前只覆盖**主显示器**，以核显 30fps 为目标。
-
-### 从源码运行
-
-在仓库根目录打开 PowerShell：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File host\build.ps1
-host\bin\Deskland.exe
-```
-
-请保持 `host/` 和 `prototype/` 的相对目录结构，编译结果位于 `host/bin/`。
-
-再次运行程序或双击托盘图标可打开设置。退出并恢复系统原壁纸，请使用托盘菜单或执行：
-
-```powershell
-host\bin\Deskland.exe --exit
-```
-
-体验版的设置与日志独立保存在 `%LOCALAPPDATA%\DesklandPreview`。
-
-### 浏览器预览
-
-```powershell
-node prototype\serve.mjs
-```
-
-打开 **http://localhost:5178/settings.html**。浏览器使用示例图标，真实桌面图标适配需要 Windows 宿主。
-
-### Windows 安装包
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
-```
-
-首次构建会下载便携版 NSIS 和微软 WebView2 引导程序，无需安装全局开发工具。产物位于 `dist/`，附 SHA256 校验文件和对应源码 ZIP。
-
-安装包安装到当前用户的 `Programs\Deskland Preview` 目录，无需管理员权限。缺少 WebView2 时需要联网安装；卸载保留用户设置。
-
-安装包未签名，Windows SmartScreen 可能显示提示。
-
-### 目录结构
-
-| 路径 | 用途 |
-| --- | --- |
-| `host/` | Windows 宿主、构建脚本与清单 |
-| `prototype/flat.html` | 沙滩主题 |
-| `prototype/meadow.html` | 草地主题 |
-| `prototype/settings.html` | 设置界面 |
-| `prototype/themes.json` | 免费主题完整定义及锁定主题展示信息 |
-| `prototype/share.js` | 隐私保护的图片和动画分享 |
-| `prototype/assets/` | 随附主题图片素材 |
-| `tools/` | 安装包构建工具 |
-
-### 已知限制
-
-- 目前只支持主显示器。
-- 使用 Windows 聚焦或壁纸幻灯片时，系统换图可能造成短暂闪烁。
-- 体验版不包含账号登录、购买恢复、自动更新或其他主题实现。
-
-### 许可与反馈
-
-项目源码和随附主题素材按 [GPL-3.0](LICENSE) 发布，第三方依赖见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
-Deskland 名称与图标不作为商标授权授予；修改版应使用自己的名称和图标，详见 [TRADEMARKS.md](TRADEMARKS.md)。
-
-欢迎通过 GitHub Issues 反馈问题和建议。个人项目，不保证即时回复。
+### ভাষা ও ব্যবহার
+- **ইংরেজি ও বাংলা (English / বাংলা):** সেটিংস থেকে সরাসরি ভাষা বদলাতে পারবেন।
+- **সোর্স থেকে রান করতে:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File host\build.ps1
+  host\bin\IconScape.exe
+  ```
+- **ইনস্টলার তৈরি করতে:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
+  ```
+- **ব্রাউজারে প্রিভিউ করতে:** `node prototype\serve.mjs` চালিয়ে `http://localhost:5178/settings.html` খুলুন।
